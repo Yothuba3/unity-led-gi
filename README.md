@@ -2,6 +2,10 @@
 
 A lightweight approximation of the indirect light coming from LED panels (surfaces that show video), for Unity URP.
 
+https://github.com/user-attachments/assets/cb2c8290-630c-4aaf-9001-383b3bb56b7e
+
+https://github.com/user-attachments/assets/8f3e53f4-d8b6-4dc5-a49c-b5209fcb17f6
+
 - The video is reduced to the average color of a grid of tiles.
 - Baked weights x tile colors update an L1 spherical harmonics volume every frame.
 - Optional per-panel shadow maps add occlusion (soft shadows with a contact-hardening penumbra).
@@ -14,11 +18,6 @@ Receivers only read the volume, so the cost on the receiving side does not depen
 
 - Unity 6000.3.27f2
 - Universal Render Pipeline 17.3.0 (Forward+, linear color space)
-
-https://github.com/user-attachments/assets/cb2c8290-630c-4aaf-9001-383b3bb56b7e
-https://github.com/user-attachments/assets/8f3e53f4-d8b6-4dc5-a49c-b5209fcb17f6
-
-
 
 ## Scenes
 
