@@ -56,7 +56,7 @@ Each panel image is reduced to a coarse grid of tiles by area averages (three 2 
 
 ### 2. Weights are baked once
 
-For every voxel of a volume around the stage and every tile, the bake stores the vector form factor **F** from that tile to that voxel: `xyz` is the direction-weighted amount of light and `w` is its length `|F|`. This never depends on the image, so it is done once in the editor. In the stage scenes it depends only on the placement of the panels and the volume; the minimal scene also bakes the occlusion by the scene geometry into the weights.
+For every voxel of a volume around the stage and every tile, the bake stores the vector form factor **F** from that tile to that voxel: `xyz` is the direction-weighted amount of light and `w` is its length `|F|`. This never depends on the image, so it is done once in the editor.
 
 The weights texture is `tiles x voxels` texels of half-float RGBA (8 bytes per texel). That is the main memory cost: 432 tiles x 14,400 voxels is about 47 MB of texture data in the set scene.
 
@@ -84,9 +84,9 @@ With the merged volume this is three texture reads whatever the image resolution
 
 ### 5. Shadows come from one shadow map per panel
 
-Baked occlusion would freeze the set, so the stage scenes bake no occlusion at all. Instead, each panel keeps its own volume and its own shadow map, rendered from the center of the panel with a wide field of view (150 degrees by default). The receiver multiplies each panel's light by that panel's visibility. Points outside that field of view, close to the plane of the panel, are not shadowed.
+Baked occlusion would freeze the set, so the stage scenes bake no occlusion at all. Instead, each panel keeps its own volume and its own shadow map, rendered from the center of the panel with a wide field of view (150 degrees by default). The receiver multiplies each panel's light by that panel's visibility.
 
-A panel is a large area light, but the shadow map only sees the scene from one point. The soft shadow is therefore an approximation: the shadow is filtered with a blocker search followed by a variable-width filter (PCSS style), which makes it sharp where the occluder touches the receiver and wider with distance. **Light Size** sets how wide the penumbra gets; it is a manual setting, not derived from the size of the panel.
+A panel is a large area light, but the shadow map only sees the scene from one point. The soft shadow is therefore an approximation: the shadow is filtered with a blocker search followed by a variable-width filter (PCSS style), which makes it sharp where the occluder touches the receiver and wider with distance. **Light Size** sets how wide the penumbra gets.
 
 | Per-panel volumes, no shadows | Per-panel volumes + shadow maps |
 |---|---|
@@ -98,7 +98,7 @@ Voxels do not stop at a panel, so the trilinear interpolation would leak a panel
 
 ### 6. Optional: shadows once per screen pixel
 
-In step 5 every shaded pixel filters the shadow of every panel in the material (12 + 16 shadow-map samples per panel with the default settings). The screen-space shadow mask moves this out of the materials: before each camera renders, the scene depth is drawn once more, and the visibility of up to three panels is computed at reduced resolution into the `rgb` of one texture (with the distance in `a`) and blurred with a depth-aware filter. Materials then read that one texture (four point samples, weighted by depth) instead of the shadow maps.
+In step 5 every shaded pixel filters the shadow of every panel in the material. The screen-space shadow mask moves this out of the materials: before each camera renders, the scene depth is drawn once more, and the visibility of up to three panels is computed at reduced resolution into the `rgb` of one texture (with the distance in `a`) and blurred with a depth-aware filter. Materials then read that one texture instead of the shadow maps.
 
 | Shadow maps filtered per pixel | Screen-space shadow mask (half resolution) |
 |---|---|
@@ -163,8 +163,7 @@ The result is written to `outDir/job_NAME.txt`.
 ## Notes and limits
 
 - Only the light that arrives straight from the panels is computed. Light bounced off the set or the floor is not.
-- The weights are large. The texture data is voxels x tiles x 8 bytes (about 47 MB for the set scene, 37 MB for the arena). The asset files are about twice that on disk (95 MB and 74 MB) because Unity stores them as text, and the textures are marked readable, so a CPU copy is kept as well.
-- The tile averages are exact when the tile counts divide 240 x 135 (the image after the three downsampling steps), as 16 x 9 does. The arena uses 12 x 7, which does not divide evenly along V: its tile rows are slightly misaligned and the last row is darker than it should be.
+- The weights are large. The texture data is voxels x tiles x 8 bytes (about 47 MB for the set scene, 37 MB for the arena); the asset files are about twice that on disk.
 - Up to 4 panels are supported with shadow maps, and up to 3 with the screen-space shadow mask.
 - The shadow mask and the fog draw their own depth from the `MeshRenderer`s in the scene (and `SkinnedMeshRenderer`s when enabled). Anything rendered another way is not included, and objects flagged `HideFlags.DontSave` are skipped.
 - The arena scene uses 2 m voxels, so the light varies smoothly; fine detail comes from the shadows.
