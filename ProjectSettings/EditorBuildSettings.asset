@@ -1,0 +1,18 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!1045 &1
+EditorBuildSettings:
+  m_ObjectHideFlags: 0
+  serializedVersion: 2
+  m_Scenes:
+  - enabled: 1
+    path: Assets/_LedGiSample/LedGiSampleSet.unity
+    guid: a19b51ee79d27d74e9751763a4d068ab
+  - enabled: 1
+    path: Assets/_LedGiSample/LedGiSample.unity
+    guid: ba82f613bafd2324eb43991e2c2b3260
+  - enabled: 1
+    path: Assets/_LedGiSample/LedGiSampleArena.unity
+    guid: 860818c2ac23ca04392259c6560eb7f0
+  m_configObjects: {}
+  m_UseUCBPForAssetBundles: 0
