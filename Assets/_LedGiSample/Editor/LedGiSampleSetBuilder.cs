@@ -39,13 +39,13 @@ public static partial class LedGiSampleBuilder
         var rootGo = new GameObject("LedGiSampleStage");
         var stage = rootGo.AddComponent<LedGiSampleStage>();
         stage.enabled = false;
-        stage.compute = AssetDatabase.LoadAssetAtPath<ComputeShader>(Root + "/LedGiSample.compute");
+        stage.compute = AssetDatabase.LoadAssetAtPath<ComputeShader>(Root + "/Shaders/LedGiSample.compute");
         stage.volumeMin = new Vector3(-10f, 0f, -9f);
         stage.volumeSize = new Vector3(20f, 6f, 15f);
         stage.volumeResolution = new Vector3Int(40, 12, 30);
         stage.weightColumns = 16;
         stage.shadowed = true;
-        stage.debugMode = 5;
+        stage.debugMode = 7;
         stage.patternMode = 4;
         stage.patternTime = 1.5f;
 
@@ -159,7 +159,7 @@ public static partial class LedGiSampleBuilder
         stage.weights = job.weights;
 
         stage.enabled = true;
-        EditorSceneManager.SaveScene(scene, Root + "/LedGiSampleSet.unity");
+        EditorSceneManager.SaveScene(scene, Root + "/Scenes/LedGiSampleSet.unity");
         AssetDatabase.SaveAssets();
         return "built set\n" + bakeInfo;
     }

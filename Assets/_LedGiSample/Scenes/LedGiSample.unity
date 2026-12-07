@@ -1089,7 +1089,7 @@ GameObject:
   serializedVersion: 6
   m_Component:
   - component: {fileID: 1581873331}
-  - component: {fileID: 1581873330}
+  - component: {fileID: 1581873332}
   m_Layer: 0
   m_Name: LedGiSample
   m_TagString: Untagged
@@ -1097,38 +1097,6 @@ GameObject:
   m_NavMeshLayer: 0
   m_StaticEditorFlags: 0
   m_IsActive: 1
---- !u!114 &1581873330
-MonoBehaviour:
-  m_ObjectHideFlags: 0
-  m_CorrespondingSourceObject: {fileID: 0}
-  m_PrefabInstance: {fileID: 0}
-  m_PrefabAsset: {fileID: 0}
-  m_GameObject: {fileID: 1581873329}
-  m_Enabled: 1
-  m_EditorHideFlags: 0
-  m_Script: {fileID: 11500000, guid: 815f20b891e20ba4190031f7cb26455d, type: 3}
-  m_Name: 
-  m_EditorClassIdentifier: Assembly-CSharp::LedGiSampleVolume
-  compute: {fileID: 7200000, guid: 4a0c1841d5367254db2eacdba076fb5d, type: 3}
-  weights: {fileID: 2800000, guid: a22e1312a28396d4e86c80c795b21fca, type: 2}
-  geometricF: {fileID: 11700000, guid: 27e69403a84e183449c194c133358fa9, type: 2}
-  volumeMin: {x: -6, y: 0, z: -4}
-  volumeSize: {x: 12, y: 6, z: 8}
-  volumeResolution: {x: 24, y: 12, z: 16}
-  ledOrigin: {x: -4, y: 0.5, z: 4}
-  ledAxisX: {x: 8, y: 0, z: 0}
-  ledAxisY: {x: 0, y: 4.5, z: 0}
-  ledNormal: {x: 0, y: 0, z: -1}
-  tilesX: 16
-  tilesY: 9
-  patternMode: 4
-  litPixel: {x: 960, y: 400}
-  starDensity: 0.05
-  patternTime: 0
-  animate: 1
-  intensity: 3
-  normalBias: 0.3
-  debugMode: 0
 --- !u!4 &1581873331
 Transform:
   m_ObjectHideFlags: 0
@@ -1157,6 +1125,73 @@ Transform:
   - {fileID: 1498748401}
   m_Father: {fileID: 0}
   m_LocalEulerAnglesHint: {x: 0, y: 0, z: 0}
+--- !u!114 &1581873332
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 1581873329}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 9a14a2aa2e33f664bbe5e59d8a4bf03b, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: Assembly-CSharp::LedGiSampleStage
+  compute: {fileID: 7200000, guid: 4a0c1841d5367254db2eacdba076fb5d, type: 3}
+  weights: {fileID: 2800000, guid: a22e1312a28396d4e86c80c795b21fca, type: 2}
+  weightColumns: 16
+  volumeMin: {x: -6, y: 0, z: -4}
+  volumeSize: {x: 12, y: 6, z: 8}
+  volumeResolution: {x: 24, y: 12, z: 16}
+  panels:
+  - origin: {x: -4, y: 0.5, z: 4}
+    axisX: {x: 8, y: 0, z: 0}
+    axisY: {x: 0, y: 4.5, z: 0}
+    normal: {x: -0, y: -0, z: -1}
+    renderer: {fileID: 1087653983}
+  tilesX: 16
+  tilesY: 9
+  patternMode: 4
+  patternTime: 0
+  panelGain: {x: 1, y: 1, z: 1, w: 1}
+  animate: 1
+  intensity: 3
+  normalBias: 0.3
+  debugMode: 7
+  shadowed: 1
+  renderShadowMaps: 1
+  skinnedCasters: 0
+  shadowResolution: 2048
+  shadowFov: 150
+  lightSize: 4
+  shadowBias: 0.03
+  shadowNormalOffset: 0.04
+  shadowFlipY: 0
+  searchTaps: 12
+  filterTaps: 16
+  shadowSkipThreshold: 0
+  autoShadowMask: 1
+  shadowMaskDownscale: 2
+  shadowMaskFlipY: 0
+  fog: 0
+  fogDownscale: 2
+  fogDensity: 0.04
+  fogMaxDistance: 40
+  fogSteps: 32
+  gizmos:
+    onlyWhenSelected: 1
+    volumeBounds: 1
+    voxels: 1
+    sliceAxis: 1
+    sliceIndex: 0
+    voxelSize: 0.3
+    voxelIrradiance: 1
+    exposure: 1
+    panelOutline: 1
+    tileGrid: 1
+    tileColors: 1
+    panelNormal: 1
+    shadowFrustum: 0
 --- !u!1 &1622206246
 GameObject:
   m_ObjectHideFlags: 0

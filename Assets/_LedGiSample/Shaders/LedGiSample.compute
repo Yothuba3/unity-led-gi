@@ -3,10 +3,12 @@
 //  Downsample   : halves the image with an exact 2x2 average
 //  TileAverage  : exact average of block x block pixels into one tile color
 //  VolumeUpdate : sums baked weights x tile colors and writes the L1 spherical harmonics volume
+//  VolumeMerge  : experiment: sums the per-panel volumes (and the bar volume) into one merged volume
 #pragma kernel Pattern
 #pragma kernel Downsample
 #pragma kernel TileAverage
 #pragma kernel VolumeUpdate
+#pragma kernel VolumeMerge
 
 RWTexture2D<float4> _Dst;
 Texture2D<float4> _Src;
@@ -162,4 +164,39 @@ void VolumeUpdate(uint3 id : SV_DispatchThreadID)
     _ShR[id] = r * _LedIntensity;
     _ShG[id] = g * _LedIntensity;
     _ShB[id] = b * _LedIntensity;
+}
+
+Texture3D<float4> _AtlasR; // per-panel volumes packed side by side
+Texture3D<float4> _AtlasG;
+Texture3D<float4> _AtlasB;
+Texture3D<float4> _BarR;   // bar volume (same resolution as one panel's volume)
+Texture3D<float4> _BarG;
+Texture3D<float4> _BarB;
+int _MergeBars;            // 1: add the bar volume
+
+[numthreads(4, 4, 4)]
+void VolumeMerge(uint3 id : SV_DispatchThreadID)
+{
+    if (id.x >= (uint)_VolSizeX || id.y >= (uint)_VolSizeY || id.z >= (uint)_VolSizeZ)
+        return;
+
+    float4 r = 0.0;
+    float4 g = 0.0;
+    float4 b = 0.0;
+    for (int p = 0; p < _PanelAtlas; p++)
+    {
+        int4 at = int4(id.x + p * _VolSizeX, id.y, id.z, 0);
+        r += _AtlasR.Load(at);
+        g += _AtlasG.Load(at);
+        b += _AtlasB.Load(at);
+    }
+    if (_MergeBars != 0)
+    {
+        r += _BarR.Load(int4(id, 0));
+        g += _BarG.Load(int4(id, 0));
+        b += _BarB.Load(int4(id, 0));
+    }
+    _ShR[id] = r;
+    _ShG[id] = g;
+    _ShB[id] = b;
 }

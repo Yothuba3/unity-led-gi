@@ -17,7 +17,7 @@ using UnityEngine.Rendering;
 public static partial class LedGiSampleBuilder
 {
     private const string Root = "Assets/_LedGiSample";
-    private const string ScenePath = Root + "/LedGiSample.unity";
+    private const string ScenePath = Root + "/Scenes/LedGiSample.unity";
 
     /// <summary>Extra jobs registered by optional tooling (job name, output folder) => result text, or null if unknown.</summary>
     internal static Func<string, string, string> ExtraJobs;
@@ -39,6 +39,7 @@ public static partial class LedGiSampleBuilder
                 if (job == "build") text = Build();
                 else if (job == "build_set") text = BuildSet();
                 else if (job == "build_arena") text = BuildArena();
+                else if (job == "build_bars") text = BuildBars();
                 else if (job == "open_small") text = OpenScene("LedGiSample");
                 else if (job == "open_set") text = OpenScene("LedGiSampleSet");
                 else if (job == "open_arena") text = OpenScene("LedGiSampleArena");
@@ -75,21 +76,39 @@ public static partial class LedGiSampleBuilder
         var scene = EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
         Directory.CreateDirectory(Root + "/Materials");
 
+        // One panel, lit through LedGiSampleStage (receiver mode 7: per-panel volume x screen-space shadow mask).
         var rootGo = new GameObject("LedGiSample");
-        var vol = rootGo.AddComponent<LedGiSampleVolume>();
+        var vol = rootGo.AddComponent<LedGiSampleStage>();
         vol.enabled = false;
-        vol.compute = AssetDatabase.LoadAssetAtPath<ComputeShader>(Root + "/LedGiSample.compute");
+        vol.compute = AssetDatabase.LoadAssetAtPath<ComputeShader>(Root + "/Shaders/LedGiSample.compute");
+        vol.volumeMin = new Vector3(-6f, 0f, -4f);
+        vol.volumeSize = new Vector3(12f, 6f, 8f);
+        vol.volumeResolution = new Vector3Int(24, 12, 16);
+        vol.weightColumns = 16;
+        vol.patternMode = 4;
+        vol.debugMode = 7;
+        vol.lightSize = 4f;
+        Vector3 ledOrigin = new Vector3(-4f, 0.5f, 4f), ledAxisX = new Vector3(8f, 0f, 0f), ledAxisY = new Vector3(0f, 4.5f, 0f);
 
         // LED panel (emits towards -Z)
         var led = GameObject.CreatePrimitive(PrimitiveType.Quad);
         led.name = "LED";
         led.transform.SetParent(rootGo.transform);
-        led.transform.position = vol.ledOrigin + vol.ledAxisX * 0.5f + vol.ledAxisY * 0.5f;
-        led.transform.localScale = new Vector3(vol.ledAxisX.magnitude, vol.ledAxisY.magnitude, 1f);
+        led.transform.position = ledOrigin + ledAxisX * 0.5f + ledAxisY * 0.5f;
+        led.transform.localScale = new Vector3(ledAxisX.magnitude, ledAxisY.magnitude, 1f);
         UnityEngine.Object.DestroyImmediate(led.GetComponent<Collider>());
-        var ledMat = new Material(Shader.Find("LedGiSample/Led"));
-        AssetDatabase.CreateAsset(ledMat, Root + "/Materials/Led.mat");
+        string ledMatPath = Root + "/Materials/Led.mat";
+        var ledMat = AssetDatabase.LoadAssetAtPath<Material>(ledMatPath);
+        if (ledMat == null)
+        {
+            ledMat = new Material(Shader.Find("LedGiSample/Led"));
+            AssetDatabase.CreateAsset(ledMat, ledMatPath);
+        }
         led.GetComponent<MeshRenderer>().sharedMaterial = ledMat;
+        vol.panels.Add(new LedGiSampleStage.Panel
+        {
+            origin = ledOrigin, axisX = ledAxisX, axisY = ledAxisY, normal = Vector3.back, renderer = led.GetComponent<MeshRenderer>(),
+        });
 
         Material matteGray = MakeMaterial("MatteGray", new Color(0.5f, 0.5f, 0.5f), 0f, 0.2f);
         Material blackGloss = MakeMaterial("BlackGloss", new Color(0.03f, 0.03f, 0.03f), 0f, 0.75f);
@@ -130,8 +149,8 @@ public static partial class LedGiSampleBuilder
         cam.backgroundColor = Color.black;
         cam.allowHDR = true;
 
-        Physics.SyncTransforms();
-        string bakeInfo = Bake(vol, "");
+        vol.weights = AssetDatabase.LoadAssetAtPath<Texture2D>(Root + "/Baked/LedGiSampleWeights.asset");
+        string bakeInfo = Rebake(vol);
 
         vol.enabled = true;
         EditorSceneManager.SaveScene(scene, ScenePath);
@@ -442,7 +461,7 @@ public static partial class LedGiSampleBuilder
             };
             weightTex.SetPixels(weights);
             weightTex.Apply(false, false);
-            AssetDatabase.CreateAsset(weightTex, Root + "/LedGiSample" + suffix + "Weights.asset");
+            AssetDatabase.CreateAsset(weightTex, Root + "/Baked/LedGiSample" + suffix + "Weights.asset");
         }
 
         Texture3D geoTex = null;
@@ -475,7 +494,7 @@ public static partial class LedGiSampleBuilder
                 geoTex.SetPixels(geo);
                 geoTex.Apply(false, false);
                 // A changed resolution cannot be written into the old asset, so replace the file at the same path.
-                string geoPath = old != null ? AssetDatabase.GetAssetPath(old) : Root + "/LedGiSample" + suffix + "GeoF.asset";
+                string geoPath = old != null ? AssetDatabase.GetAssetPath(old) : Root + "/Baked/LedGiSample" + suffix + "GeoF.asset";
                 AssetDatabase.CreateAsset(geoTex, geoPath);
             }
         }
@@ -498,7 +517,7 @@ public static partial class LedGiSampleBuilder
     {
         if (EditorSceneManager.GetActiveScene().isDirty)
             return "active scene has unsaved changes; aborted";
-        EditorSceneManager.OpenScene(Root + "/" + name + ".unity", OpenSceneMode.Single);
+        EditorSceneManager.OpenScene(Root + "/Scenes/" + name + ".unity", OpenSceneMode.Single);
         return "opened " + name;
     }
 }
