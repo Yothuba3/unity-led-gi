@@ -24,7 +24,7 @@ public static partial class LedGiSampleBuilder
         var rootGo = new GameObject("LedGiSampleStage");
         var stage = rootGo.AddComponent<LedGiSampleStage>();
         stage.enabled = false;
-        stage.compute = AssetDatabase.LoadAssetAtPath<ComputeShader>(Root + "/LedGiSample.compute");
+        stage.compute = AssetDatabase.LoadAssetAtPath<ComputeShader>(Root + "/Shaders/LedGiSample.compute");
         stage.volumeMin = new Vector3(-ArenaHalfWidth, 0f, -ArenaHalfDepth);
         stage.volumeSize = new Vector3(ArenaHalfWidth * 2f, ArenaHeight, ArenaHalfDepth * 2f);
         stage.volumeResolution = new Vector3Int(35, 11, 50); // 2 m cells
@@ -156,7 +156,7 @@ public static partial class LedGiSampleBuilder
             Object.DestroyImmediate(c);
 
         // Audience: merged meshes, split by material and by a fixed number of people.
-        const string crowdPath = Root + "/LedGiSampleArenaCrowd.asset";
+        const string crowdPath = Root + "/Baked/LedGiSampleArenaCrowd.asset";
         AssetDatabase.DeleteAsset(crowdPath);
         var crowd = new GameObject("Audience");
         crowd.transform.SetParent(rootGo.transform);
@@ -249,7 +249,7 @@ public static partial class LedGiSampleBuilder
         stage.weights = job.weights;
 
         stage.enabled = true;
-        EditorSceneManager.SaveScene(scene, Root + "/LedGiSampleArena.unity");
+        EditorSceneManager.SaveScene(scene, Root + "/Scenes/LedGiSampleArena.unity");
         AssetDatabase.SaveAssets();
         return "built arena: people=" + people + " (floor " + floorSpots.Count + ", seats " + seats.Count + ") crowd meshes=" + meshCount + "\n" + bakeInfo;
     }

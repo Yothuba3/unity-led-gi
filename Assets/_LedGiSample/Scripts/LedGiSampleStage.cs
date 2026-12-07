@@ -64,11 +64,11 @@ public sealed class LedGiSampleStage : MonoBehaviour
     public float intensity = 3f;
     [Tooltip("Offset along the surface normal when sampling the volume (in voxels). Reduces light leaking through thin walls.")]
     public float normalBias = 0.3f;
-    [Tooltip("How surfaces evaluate the LED light (the fog is not affected).\n\nMerged Volume: one volume for all panels, no shadows.\nPer-Panel Volumes + Shadow Maps: each panel is shadowed by its own shadow map, filtered per pixel.\nPer-Panel Volumes (no shadows): same light without the shadow test.\nPer-Panel Volumes + Screen-Space Shadow Mask: shadows are computed once per screen pixel at reduced resolution and read back with one lookup (cheaper).\nConstant Light: flat light used as the benchmark baseline.\nLED Light Off: no LED light.")]
-    public int debugMode;
+    [Tooltip("How surfaces evaluate the LED light (the fog is not affected).\n\n7: Per-Panel Volumes + Screen-Space Shadow Mask. Each panel's volume is read and multiplied by that panel's visible fraction from a low-resolution mask (the first three panels are shadowed).\n8: Merged Volume + Screen-Space Shadow Ratio. One merged volume (LED bars included) is read and multiplied by a low-resolution ratio of shadowed to unshadowed light (every panel is shadowed).\n\nThe other modes this sample used to have are kept as a memo in Legacy/LedGiSampleLegacyModes.hlsl.")]
+    public int debugMode = 7;
 
-    [Tooltip("Keep one volume and one shadow map per panel so that each panel can be shadowed separately.")]
-    public bool shadowed;
+    [Tooltip("Keep one volume and one shadow map per panel so that each panel can be shadowed separately. Both receiver modes need it, so it is always on.")]
+    public bool shadowed = true;
     [Tooltip("Render the shadow maps every update. Turn off for static scenes after the first update, or to measure the cost without shadows.")]
     public bool renderShadowMaps = true;
     [Tooltip("Also draw skinned meshes into the shadow maps.")]
@@ -125,6 +125,10 @@ public sealed class LedGiSampleStage : MonoBehaviour
     private RenderTexture shR;
     private RenderTexture shG;
     private RenderTexture shB;
+    private RenderTexture mergedR;  // experiment (receiver mode 8): all panels and the bars in one volume
+    private RenderTexture mergedG;
+    private RenderTexture mergedB;
+    private bool mergedHasBars;
     private CommandBuffer cmd;
     private MaterialPropertyBlock block;
     private RenderTexture shadowMaps;
@@ -136,8 +140,9 @@ public sealed class LedGiSampleStage : MonoBehaviour
     private RenderTexture maskB;
     private Material depthMaterial;
     private Material fogMaterial;
-    private readonly Matrix4x4[] shadowVP = new Matrix4x4[4];
-    private readonly Vector4[] panelPlanes = new Vector4[4];
+    private readonly Matrix4x4[] shadowVP = new Matrix4x4[MaxPanels];
+    private readonly Vector4[] panelPlanes = new Vector4[MaxPanels];
+    public const int MaxPanels = 8; // LEDGI_MAX_PANELS in LedGiSampleLighting.hlsl
     private readonly List<Renderer> casters = new List<Renderer>();
     private readonly Vector3[] frustumCorners = new Vector3[4];
 
@@ -167,6 +172,7 @@ public sealed class LedGiSampleStage : MonoBehaviour
     private int kDownsample;
     private int kTileAverage;
     private int kVolumeUpdate;
+    private int kVolumeMerge;
 
     public RenderTexture Tiles => tiles;
     public RenderTexture ShadowMaps => shadowMaps;
@@ -216,6 +222,7 @@ public sealed class LedGiSampleStage : MonoBehaviour
 
     private void OnEnable()
     {
+        Normalize();
         Allocate();
         UpdateNow();
         RenderPipelineManager.beginCameraRendering += OnBeginCameraRendering;
@@ -237,6 +244,19 @@ public sealed class LedGiSampleStage : MonoBehaviour
         UpdateNow();
     }
 
+    // Only receiver modes 7 and 8 are left, and both need per-panel volumes.
+    private void Normalize()
+    {
+        shadowed = true;
+        if (debugMode != 8)
+            debugMode = 7;
+    }
+
+    private void OnValidate()
+    {
+        Normalize();
+    }
+
     /// <summary>
     /// Renders the screen-space shadow mask (Receiver Mode 7) and marches the fog for the camera that is about to render.
     /// Both only need the scene depth, so they run before the camera; the fog is added to the camera color by a render pass.
@@ -247,7 +267,7 @@ public sealed class LedGiSampleStage : MonoBehaviour
             return;
         if (cam.cameraType != CameraType.Game && cam.cameraType != CameraType.SceneView)
             return;
-        bool wantMask = autoShadowMask && debugMode == 7;
+        bool wantMask = autoShadowMask && (debugMode == 7 || debugMode == 8);
         bool wantFog = fog;
         int width = cam.pixelWidth, height = cam.pixelHeight;
         if ((!wantMask && !wantFog) || width < 8 || height < 8)
@@ -361,6 +381,8 @@ public sealed class LedGiSampleStage : MonoBehaviour
     {
         if (!Ready)
             return;
+        if (debugMode != 8)
+            debugMode = 7;
         cmd.Clear();
         AppendPattern(cmd);
         AppendUpdate(cmd, true, true);
@@ -377,7 +399,7 @@ public sealed class LedGiSampleStage : MonoBehaviour
             c.SetComputeIntParam(compute, "_PatternMode", patternMode);
             c.SetComputeFloatParam(compute, "_PatternTime", patternTime);
             c.SetComputeVectorParam(compute, "_PatternPixel", new Vector4(960f, 400f, 0.05f, 0f));
-            c.SetComputeVectorParam(compute, "_PatternUv", new Vector4(i, 1f / targets.Count, 1f - panelGain[i], 0f));
+            c.SetComputeVectorParam(compute, "_PatternUv", new Vector4(i, 1f / targets.Count, 1f - (i < 4 ? panelGain[i] : 1f), 0f));
             c.SetComputeTextureParam(compute, kPattern, "_Dst", targets[i].video);
             c.DispatchCompute(compute, kPattern, Groups(VideoWidth, 8), Groups(VideoHeight, 8), 1);
         }
@@ -419,7 +441,35 @@ public sealed class LedGiSampleStage : MonoBehaviour
             c.SetComputeTextureParam(compute, kVolumeUpdate, "_ShB", shB);
             c.DispatchCompute(compute, kVolumeUpdate, Groups(volumeResolution.x * PanelSlots, 4), Groups(volumeResolution.y, 4),
                 Groups(volumeResolution.z, 4));
+            AppendMerge(c);
         }
+    }
+
+    // Experiment (receiver mode 8): one merged volume = every panel's volume + the bar volume, if one with the same
+    // resolution is active. Receivers read only this one; the shadows come from the screen-space ratio.
+    private void AppendMerge(CommandBuffer c)
+    {
+        mergedHasBars = false;
+        if (!shadowed || debugMode != 8 || mergedR == null)
+            return;
+        Texture barR = Shader.GetGlobalTexture("_LedGiBarShR");
+        Texture barG = Shader.GetGlobalTexture("_LedGiBarShG");
+        Texture barB = Shader.GetGlobalTexture("_LedGiBarShB");
+        var barVolume = barR as RenderTexture;
+        mergedHasBars = Shader.GetGlobalVector("_LedGiBarParams").x > 0.5f && barVolume != null && barG != null && barB != null
+            && barVolume.width == volumeResolution.x && barVolume.height == volumeResolution.y && barVolume.volumeDepth == volumeResolution.z
+            && (Vector3)Shader.GetGlobalVector("_LedGiBarVolMin") == volumeMin;
+        c.SetComputeIntParam(compute, "_MergeBars", mergedHasBars ? 1 : 0);
+        c.SetComputeTextureParam(compute, kVolumeMerge, "_AtlasR", shR);
+        c.SetComputeTextureParam(compute, kVolumeMerge, "_AtlasG", shG);
+        c.SetComputeTextureParam(compute, kVolumeMerge, "_AtlasB", shB);
+        c.SetComputeTextureParam(compute, kVolumeMerge, "_BarR", mergedHasBars ? barR : shR);
+        c.SetComputeTextureParam(compute, kVolumeMerge, "_BarG", mergedHasBars ? barG : shG);
+        c.SetComputeTextureParam(compute, kVolumeMerge, "_BarB", mergedHasBars ? barB : shB);
+        c.SetComputeTextureParam(compute, kVolumeMerge, "_ShR", mergedR);
+        c.SetComputeTextureParam(compute, kVolumeMerge, "_ShG", mergedG);
+        c.SetComputeTextureParam(compute, kVolumeMerge, "_ShB", mergedB);
+        c.DispatchCompute(compute, kVolumeMerge, Groups(volumeResolution.x, 4), Groups(volumeResolution.y, 4), Groups(volumeResolution.z, 4));
     }
 
     public void SetGlobals()
@@ -432,7 +482,13 @@ public sealed class LedGiSampleStage : MonoBehaviour
         Shader.SetGlobalVector("_LedGiVolInvSize",
             new Vector4(1f / volumeSize.x, 1f / volumeSize.y, 1f / volumeSize.z, 0f));
         Shader.SetGlobalVector("_LedGiParams", new Vector4(intensity, normalBias, debugMode, 0f));
-        Shader.SetGlobalVector("_LedGiAtlasParams", new Vector4(PanelSlots, volumeResolution.x, shadowFlipY ? 1f : 0f, 0f));
+        Shader.SetGlobalVector("_LedGiAtlasParams", new Vector4(PanelSlots, volumeResolution.x, shadowFlipY ? 1f : 0f, mergedHasBars ? 1f : 0f));
+        if (mergedR != null)
+        {
+            Shader.SetGlobalTexture("_LedGiMergedShR", mergedR);
+            Shader.SetGlobalTexture("_LedGiMergedShG", mergedG);
+            Shader.SetGlobalTexture("_LedGiMergedShB", mergedB);
+        }
         // Per-panel volumes: cut each panel's light behind its own plane (voxel interpolation leaks about one voxel there).
         for (int i = 0; i < panelPlanes.Length; i++)
         {
@@ -444,12 +500,12 @@ public sealed class LedGiSampleStage : MonoBehaviour
             else
                 panelPlanes[i] = Vector4.zero;
         }
-        Shader.SetGlobalVectorArray("_LedGiPanelPlanes", panelPlanes);
+        Shader.SetGlobalVectorArray("_LedGiPanelPlaneArray", panelPlanes);
         Shader.SetGlobalVector("_LedGiPanelClip", new Vector4(shadowed ? 1f / 0.02f : 0f, 0f, 0f, 0f));
         if (shadowMaps != null)
         {
             Shader.SetGlobalTexture("_LedGiShadowMaps", shadowMaps);
-            Shader.SetGlobalMatrixArray("_LedGiShadowVP", shadowVP);
+            Shader.SetGlobalMatrixArray("_LedGiPanelShadowVP", shadowVP);
             Shader.SetGlobalVector("_LedGiShadowTaps", new Vector4(searchTaps, filterTaps, shadowSkipThreshold, 0f));
             Shader.SetGlobalVector("_LedGiShadowParams", new Vector4(lightSize,
                 Mathf.Tan(shadowFov * 0.5f * Mathf.Deg2Rad), shadowBias, shadowNormalOffset));
@@ -636,7 +692,9 @@ public sealed class LedGiSampleStage : MonoBehaviour
         c.SetGlobalVector("_LedGiFogParams", new Vector4(fogDensity, fogMaxDistance, fogSteps, flipY ? 1f : 0f));
         c.SetGlobalTexture("_LedGiFogDepth", maskDepth);
         c.SetRenderTarget(maskA);
-        c.DrawProcedural(Matrix4x4.identity, fogMaterial, 3, MeshTopology.Triangles, 3, 1);
+        // pass 3: visible fraction of each panel (mode 7). pass 4: ratio of shadowed to unshadowed light (mode 8)
+        c.SetGlobalVector("_LedGiMaskDepthSize", new Vector4(maskDepth.width, maskDepth.height, 1f / maskDepth.width, 1f / maskDepth.height));
+        c.DrawProcedural(Matrix4x4.identity, fogMaterial, debugMode == 8 ? 4 : 3, MeshTopology.Triangles, 3, 1);
         c.SetGlobalTexture("_LedGiFogSource", maskA);
         c.SetGlobalVector("_LedGiFogTexel", new Vector4(1f / maskA.width, 0f, 0f, 0f));
         c.SetRenderTarget(maskB);
@@ -694,6 +752,7 @@ public sealed class LedGiSampleStage : MonoBehaviour
         kDownsample = compute.FindKernel("Downsample");
         kTileAverage = compute.FindKernel("TileAverage");
         kVolumeUpdate = compute.FindKernel("VolumeUpdate");
+        kVolumeMerge = compute.FindKernel("VolumeMerge");
 
         for (int i = 0; i < panels.Count; i++)
         {
@@ -706,12 +765,15 @@ public sealed class LedGiSampleStage : MonoBehaviour
             });
         }
         tiles = Make2D(tilesX * panels.Count, tilesY, FilterMode.Point);
-        shR = Make3D();
-        shG = Make3D();
-        shB = Make3D();
+        shR = Make3D(PanelSlots);
+        shG = Make3D(PanelSlots);
+        shB = Make3D(PanelSlots);
         cmd = new CommandBuffer { name = "LedGiSampleStage" };
         if (shadowed)
         {
+            mergedR = Make3D(1);
+            mergedG = Make3D(1);
+            mergedB = Make3D(1);
             shadowMaps = new RenderTexture(shadowResolution, shadowResolution, 24, RenderTextureFormat.RFloat, RenderTextureReadWrite.Linear)
             {
                 dimension = TextureDimension.Tex2DArray,
@@ -738,6 +800,9 @@ public sealed class LedGiSampleStage : MonoBehaviour
         Destroy(ref shR);
         Destroy(ref shG);
         Destroy(ref shB);
+        Destroy(ref mergedR);
+        Destroy(ref mergedG);
+        Destroy(ref mergedB);
         Destroy(ref shadowMaps);
         Destroy(ref fogDepth);
         Destroy(ref fogA);
@@ -779,9 +844,9 @@ public sealed class LedGiSampleStage : MonoBehaviour
         return rt;
     }
 
-    private RenderTexture Make3D()
+    private RenderTexture Make3D(int slots)
     {
-        var rt = new RenderTexture(volumeResolution.x * PanelSlots, volumeResolution.y, 0, RenderTextureFormat.ARGBHalf,
+        var rt = new RenderTexture(volumeResolution.x * slots, volumeResolution.y, 0, RenderTextureFormat.ARGBHalf,
             RenderTextureReadWrite.Linear)
         {
             dimension = TextureDimension.Tex3D,

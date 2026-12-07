@@ -71,7 +71,7 @@ public sealed class LedGiSampleGizmoReadback
     }
 
     /// <summary>slots: number of per-panel volumes packed side by side along X (1 when merged).</summary>
-    public void Request(RenderTexture tiles, RenderTexture shR, RenderTexture shG, RenderTexture shB, Vector3Int res, int slots, bool wantVoxels)
+    public void Request(Texture tiles, RenderTexture shR, RenderTexture shG, RenderTexture shB, Vector3Int res, int slots, bool wantVoxels)
     {
         float now = Time.realtimeSinceStartup;
         if (pending > 0 || now - lastRequest < Interval || tiles == null)
@@ -209,6 +209,47 @@ public static class LedGiSampleGizmos
                     Gizmos.DrawCube(p, marker);
                 }
             }
+        }
+    }
+
+    /// <summary>One LED bar: its axis, the segment boundaries and the current color of each segment (colors may be null).</summary>
+    public static void DrawBar(Vector3 start, Vector3 end, int segments, float radius, LedGiSampleGizmoSettings s,
+        Color[] colors, int colorOffset, string label)
+    {
+        Vector3 d = end - start;
+        if (segments <= 0 || d.sqrMagnitude < 1e-8f)
+            return;
+        Gizmos.matrix = Matrix4x4.identity;
+        Vector3 axis = d.normalized;
+        Vector3 u = Vector3.Cross(axis, Mathf.Abs(axis.y) < 0.9f ? Vector3.up : Vector3.right).normalized;
+        float tick = Mathf.Max(radius * 3f, 0.04f);
+        if (s.tileColors && colors != null)
+        {
+            Gizmos.matrix = Matrix4x4.TRS(start, Quaternion.LookRotation(axis, u), Vector3.one);
+            float length = d.magnitude / segments;
+            for (int i = 0; i < segments && colorOffset + i < colors.Length; i++)
+            {
+                Color c = colors[colorOffset + i];
+                Gizmos.color = Display(new Vector3(c.r, c.g, c.b), s.exposure, 1f);
+                Gizmos.DrawCube(new Vector3(0f, 0f, (i + 0.5f) * length), new Vector3(tick, tick, length * 0.82f));
+            }
+            Gizmos.matrix = Matrix4x4.identity;
+        }
+        if (s.tileGrid)
+        {
+            Gizmos.color = GridColor;
+            for (int i = 0; i <= segments; i++)
+            {
+                Vector3 p = start + d * (i / (float)segments);
+                Gizmos.DrawLine(p - u * tick, p + u * tick);
+            }
+        }
+        if (s.panelOutline)
+        {
+            Gizmos.color = PanelColor;
+            Gizmos.DrawLine(start, end);
+            UnityEditor.Handles.color = PanelColor;
+            UnityEditor.Handles.Label(end, label);
         }
     }
 

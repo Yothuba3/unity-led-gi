@@ -23,9 +23,9 @@ Receivers read the volume instead of the image, so the cost on the receiving sid
 
 | Scene | Contents |
 |---|---|
-| `Assets/_LedGiSample/LedGiSample.unity` | Minimal setup: one panel, one volume |
-| `Assets/_LedGiSample/LedGiSampleSet.unity` | Three panels and a stage set, with shadows and fog. Enter play mode to move the set and some props |
-| `Assets/_LedGiSample/LedGiSampleArena.unity` | Arena-sized box (70 x 22 x 100 m) with a stage, stands and an audience of about 5,000 |
+| `Assets/_LedGiSample/Scenes/LedGiSample.unity` | Minimal setup: one panel, one volume |
+| `Assets/_LedGiSample/Scenes/LedGiSampleSet.unity` | Three panels and a stage set, with shadows and fog. Enter play mode to move the set and some props |
+| `Assets/_LedGiSample/Scenes/LedGiSampleArena.unity` | Arena-sized box (70 x 22 x 100 m) with a stage, stands and an audience of about 5,000 |
 
 The scenes run in the editor as they are; play mode is only needed for the motion in the set scene.
 

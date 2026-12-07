@@ -117,7 +117,7 @@ internal static class LedGiSampleInspectorUI
         return null;
     }
 
-    public static void GizmoSection(SerializedProperty gizmos, Vector3Int resolution, bool hasShadows)
+    public static void GizmoSection(SerializedProperty gizmos, Vector3Int resolution, bool hasShadows, bool bars = false)
     {
         EditorGUILayout.PropertyField(gizmos.FindPropertyRelative("onlyWhenSelected"));
         EditorGUILayout.Space(2f);
@@ -144,9 +144,10 @@ internal static class LedGiSampleInspectorUI
             }
         }
         EditorGUILayout.Space(2f);
-        EditorGUILayout.LabelField("Panels", EditorStyles.miniBoldLabel);
+        EditorGUILayout.LabelField(bars ? "Bars" : "Panels", EditorStyles.miniBoldLabel);
         EditorGUILayout.PropertyField(gizmos.FindPropertyRelative("panelOutline"), new GUIContent("Outline", gizmos.FindPropertyRelative("panelOutline").tooltip));
-        EditorGUILayout.PropertyField(gizmos.FindPropertyRelative("panelNormal"), new GUIContent("Normal", gizmos.FindPropertyRelative("panelNormal").tooltip));
+        if (!bars)
+            EditorGUILayout.PropertyField(gizmos.FindPropertyRelative("panelNormal"), new GUIContent("Normal", gizmos.FindPropertyRelative("panelNormal").tooltip));
         EditorGUILayout.PropertyField(gizmos.FindPropertyRelative("tileGrid"));
         EditorGUILayout.PropertyField(gizmos.FindPropertyRelative("tileColors"));
         if (hasShadows)
@@ -166,12 +167,11 @@ internal static class LedGiSampleInspectorUI
 [CustomEditor(typeof(LedGiSampleStage))]
 public sealed class LedGiSampleStageEditor : Editor
 {
-    private static readonly int[] ModeValues = { 0, 5, 6, 7, 4, 3 };
+    private static readonly int[] ModeValues = { 7, 8 };
     private static readonly GUIContent[] ModeNames =
     {
-        new GUIContent("Merged Volume (no shadows)"), new GUIContent("Per-Panel Volumes + Shadow Maps"),
-        new GUIContent("Per-Panel Volumes (no shadows)"), new GUIContent("Per-Panel Volumes + Screen-Space Shadow Mask"),
-        new GUIContent("Constant Light (benchmark baseline)"), new GUIContent("LED Light Off"),
+        new GUIContent("Per-Panel Volumes + Screen-Space Shadow Mask"),
+        new GUIContent("Merged Volume + Screen-Space Shadow Ratio"),
     };
     private static readonly int[] ShadowSizes = { 512, 1024, 2048, 4096 };
     private static readonly GUIContent[] ShadowSizeNames =
@@ -243,11 +243,7 @@ public sealed class LedGiSampleStageEditor : Editor
         {
             SerializedProperty mode = P("debugMode");
             mode.intValue = EditorGUILayout.IntPopup(new GUIContent("Receiver Mode", mode.tooltip), mode.intValue, ModeNames, ModeValues);
-            if ((mode.intValue == 5 || mode.intValue == 6 || mode.intValue == 7) && !P("shadowed").boolValue)
-                EditorGUILayout.HelpBox("This mode needs per-panel volumes. Enable Shadows > Per-Panel Volumes.", MessageType.Warning);
-            if (mode.intValue == 0 && P("shadowed").boolValue)
-                EditorGUILayout.HelpBox("Per-panel volumes are enabled, so receivers should use one of the Per-Panel modes.", MessageType.Info);
-            if (mode.intValue == 7 && !P("autoShadowMask").boolValue)
+            if (!P("autoShadowMask").boolValue)
                 EditorGUILayout.HelpBox("Auto Shadow Mask is off, so the mask must be rendered by calling LedGiSampleStage.RenderShadowMask before each camera.", MessageType.Info);
             EditorGUILayout.PropertyField(P("intensity"));
             EditorGUILayout.PropertyField(P("normalBias"));
@@ -401,9 +397,8 @@ public sealed class LedGiSampleVolumeEditor : Editor
         if (LedGiSampleInspectorUI.Section("volume.lighting", "Lighting"))
         {
             SerializedProperty mode = P("debugMode");
-            mode.intValue = EditorGUILayout.IntPopup(new GUIContent("Receiver Mode", mode.tooltip), mode.intValue, ModeNames, ModeValues);
-            if (mode.intValue == 1 && vol.geometricF == null)
-                EditorGUILayout.HelpBox("The representative-point mode needs the Geometric F texture.", MessageType.Warning);
+            EditorGUILayout.HelpBox("Legacy component, kept as a memo. The shaders no longer have its receiver modes (see Legacy/LedGiSampleLegacyModes.hlsl), so it does not light the scene. Use LedGiSampleStage instead.", MessageType.Warning);
+            EditorGUILayout.PropertyField(mode);
             EditorGUILayout.PropertyField(P("intensity"));
             EditorGUILayout.PropertyField(P("normalBias"));
         }

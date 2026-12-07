@@ -1,36 +1,27 @@
 #ifndef LEDGI_SAMPLE_LIGHTING_INCLUDED
 #define LEDGI_SAMPLE_LIGHTING_INCLUDED
 
-// Receiver side of the LED panel GI sample. Reads the volume (L1 spherical harmonics) three times and
-// evaluates diffuse along the normal and specular along the reflection (both non-linear). The material BRDF sets the balance.
+// Receiver side of the LED panel GI sample. Two ways to light a surface are kept here:
+//  mode 7: reads each panel's volume (L1 spherical harmonics, three reads per panel) and multiplies it by that panel's
+//          visible fraction, taken from a screen-space shadow mask rendered beforehand at low resolution
+//  mode 8: reads one merged volume (three reads, whatever the panel count) and multiplies it by a screen-space ratio
+//          of shadowed to unshadowed light, also rendered beforehand at low resolution
+// Diffuse is evaluated along the normal and specular along the reflection (both non-linear). The material BRDF sets the balance.
+// The other receiver modes this sample used to have are kept, unused, in Legacy/LedGiSampleLegacyModes.hlsl.
 
-#define LEDGI_MODE_VOLUME 0          // the proposed method
-#define LEDGI_MODE_REPRESENTATIVE 1  // comparison: one representative point, the image is read as a point
-#define LEDGI_MODE_REFERENCE 2       // comparison: sum every tile per pixel (no occlusion)
-#define LEDGI_MODE_OFF 3
-#define LEDGI_MODE_CONST 4
-#define LEDGI_MODE_SHADOWED 5        // per-panel volumes x per-panel shadow maps
-#define LEDGI_MODE_PER_PANEL 6       // comparison: per-panel volumes only (no shadows)
-#define LEDGI_MODE_MASK 7            // shadows read from a screen-space mask (rendered beforehand at low resolution)
-#define LEDGI_MAX_PANELS 4           // maximum number of panels
+#define LEDGI_MODE_OFF 3             // no LED light
+#define LEDGI_MODE_MASK 7            // per-panel volumes x screen-space shadow mask
+#define LEDGI_MODE_RATIO 8           // one merged volume x screen-space ratio of shadowed to unshadowed light
+#define LEDGI_MAX_PANELS 8           // maximum number of panels (LedGiSampleStage.MaxPanels)
 
 TEXTURE3D(_LedGiShR);
 TEXTURE3D(_LedGiShG);
 TEXTURE3D(_LedGiShB);
-TEXTURE3D(_LedGiGeoF);
-TEXTURE2D(_LedGiVideo);
-TEXTURE2D(_LedGiTiles);
 SamplerState ledgi_linear_clamp_sampler;
 
 float4 _LedGiVolMin;      // xyz: minimum corner of the volume
 float4 _LedGiVolInvSize;  // xyz: 1 / size
-float4 _LedGiLedOrigin;   // xyz: corner of the LED panel at UV (0,0)
-float4 _LedGiLedAxisX;    // xyz: edge along U (full length)
-float4 _LedGiLedAxisY;    // xyz: edge along V (full length)
-float4 _LedGiLedNormal;   // xyz: normal of the emitting side
 float4 _LedGiParams;      // x: intensity, y: offset along the normal, z: receiver mode
-float4 _LedGiTileCount;   // xy: tile counts
-float4 _LedGiVideoSize;   // xy: image size in pixels
 
 struct LedGiLight
 {
@@ -64,37 +55,26 @@ float LedGiSpecularSharpen(float perceptualRoughness)
     return lerp(2.0, 1.0, perceptualRoughness);
 }
 
-LedGiLight LedGiSampleVolume(float3 positionWS, float3 N, float3 R, float perceptualRoughness)
-{
-    float3 uvw = LedGiVolumeUVW(positionWS, N);
-    float4 shR = SAMPLE_TEXTURE3D_LOD(_LedGiShR, ledgi_linear_clamp_sampler, uvw, 0);
-    float4 shG = SAMPLE_TEXTURE3D_LOD(_LedGiShG, ledgi_linear_clamp_sampler, uvw, 0);
-    float4 shB = SAMPLE_TEXTURE3D_LOD(_LedGiShB, ledgi_linear_clamp_sampler, uvw, 0);
-
-    LedGiLight o;
-    o.diffuse = float3(LedGiEvalL1(shR, N, 1.0), LedGiEvalL1(shG, N, 1.0), LedGiEvalL1(shB, N, 1.0));
-    float sharpen = LedGiSpecularSharpen(perceptualRoughness);
-    o.specular = float3(LedGiEvalL1(shR, R, sharpen), LedGiEvalL1(shG, R, sharpen), LedGiEvalL1(shB, R, sharpen));
-    return o;
-}
-
 // ---- Per-panel shadow maps ----
 TEXTURE2D_ARRAY(_LedGiShadowMaps);            // distance seen from the panel center (forward component, m)
 SamplerState ledgi_shadow_point_clamp_sampler;
-float4x4 _LedGiShadowVP[LEDGI_MAX_PANELS];    // world -> shadow map clip space (w is the forward distance)
+float4x4 _LedGiPanelShadowVP[LEDGI_MAX_PANELS];    // world -> shadow map clip space (w is the forward distance)
 float4 _LedGiShadowParams;                    // x: light size (m), y: tan(half field of view), z: depth bias (m), w: offset along the normal (m)
 float4 _LedGiShadowTaps;                      // x: blocker search samples, y: filter samples, z: panels darker than this skip the shadow test
 TEXTURE2D(_LedGiShadowMask);                  // rgb: visible fraction of panels 0..2 (screen space), a: forward distance of that pixel (m)
 float4 _LedGiShadowMaskSize;                  // xy: mask size in pixels, zw: 1 / size
-float4 _LedGiAtlasParams;                     // x: panel count, y: voxels along x of one panel
-float4 _LedGiPanelPlanes[LEDGI_MAX_PANELS];   // xyz: normal of the emitting side, w: -dot(normal, point on the panel)
+float4 _LedGiAtlasParams;                     // x: panel count, y: voxels along x of one panel, z: flip the shadow maps, w: 1 when the merged volume holds the bars
+TEXTURE3D(_LedGiMergedShR);                   // mode 8: every panel and the bars in one volume
+TEXTURE3D(_LedGiMergedShG);
+TEXTURE3D(_LedGiMergedShB);
+float4 _LedGiPanelPlaneArray[LEDGI_MAX_PANELS];   // xyz: normal of the emitting side, w: -dot(normal, point on the panel)
 float4 _LedGiPanelClip;                       // x: 1 / distance over which the light fades behind the panel (m). 0 disables it
 
 // Behind a panel, that panel gives no light.
 // Voxel interpolation alone leaks the front-side light one voxel behind the panel.
 float LedGiPanelFront(int panel, float3 positionWS)
 {
-    float d = dot(_LedGiPanelPlanes[panel].xyz, positionWS) + _LedGiPanelPlanes[panel].w;
+    float d = dot(_LedGiPanelPlaneArray[panel].xyz, positionWS) + _LedGiPanelPlaneArray[panel].w;
     return _LedGiPanelClip.x > 0.0 ? saturate(d * _LedGiPanelClip.x + 1.0) : 1.0;
 }
 
@@ -113,7 +93,7 @@ float2 LedGiDisk(int i, int count, float angle)
 // For the fog: a hard shadow with a single lookup
 float LedGiPanelShadowHard(int panel, float3 positionWS)
 {
-    float4 clip = mul(_LedGiShadowVP[panel], float4(positionWS, 1.0));
+    float4 clip = mul(_LedGiPanelShadowVP[panel], float4(positionWS, 1.0));
     if (clip.w <= 0.05)
         return 1.0;
     float2 uv = clip.xy / clip.w * 0.5 + 0.5;
@@ -128,7 +108,7 @@ float LedGiPanelShadowHard(int panel, float3 positionWS)
 // For surfaces: blur by a penumbra width derived from the blocker distance (area-light look, tight at contact)
 float LedGiPanelShadow(int panel, float3 positionWS, float3 N, float angle)
 {
-    float4 clip = mul(_LedGiShadowVP[panel], float4(positionWS + N * _LedGiShadowParams.w, 1.0));
+    float4 clip = mul(_LedGiPanelShadowVP[panel], float4(positionWS + N * _LedGiShadowParams.w, 1.0));
     float zr = clip.w;
     if (zr <= 0.05)
         return 1.0;
@@ -215,23 +195,17 @@ float3 LedGiSampleShadowMask(float2 uv, float distance)
     return sum / weightSum;
 }
 
-// Reads the volume of each panel and sums them, each multiplied by its visible fraction.
-LedGiLight LedGiSamplePanels(float3 positionWS, float3 N, float3 R, float perceptualRoughness, int shadowMode)
+// Mode 7: reads the volume of each panel and sums them, each multiplied by its visible fraction from the shadow mask.
+LedGiLight LedGiSamplePanelsMasked(float3 positionWS, float3 N, float3 R, float perceptualRoughness)
 {
     float3 uvw = LedGiVolumeUVW(positionWS, N);
     float sharpen = LedGiSpecularSharpen(perceptualRoughness);
     float4 cs = TransformWorldToHClip(positionWS);
-    float angle = LedGiNoise((cs.xy / cs.w * 0.5 + 0.5) * _ScreenParams.xy) * 6.2831853;
     int count = (int)_LedGiAtlasParams.x;
-    float3 mask = 1.0;
-    [branch]
-    if (shadowMode == 2)
-    {
-        float2 suv = cs.xy / cs.w * 0.5 + 0.5;
-        if (_ProjectionParams.x < 0.0)
-            suv.y = 1.0 - suv.y;
-        mask = LedGiSampleShadowMask(suv, cs.w);
-    }
+    float2 suv = cs.xy / cs.w * 0.5 + 0.5;
+    if (_ProjectionParams.x < 0.0)
+        suv.y = 1.0 - suv.y;
+    float3 mask = LedGiSampleShadowMask(suv, cs.w);
 
     LedGiLight o;
     o.diffuse = 0.0;
@@ -244,68 +218,54 @@ LedGiLight LedGiSamplePanels(float3 positionWS, float3 N, float3 R, float percep
         float4 shB = SAMPLE_TEXTURE3D_LOD(_LedGiShB, ledgi_linear_clamp_sampler, a, 0);
         float3 d = float3(LedGiEvalL1(shR, N, 1.0), LedGiEvalL1(shG, N, 1.0), LedGiEvalL1(shB, N, 1.0));
         float3 s = float3(LedGiEvalL1(shR, R, sharpen), LedGiEvalL1(shG, R, sharpen), LedGiEvalL1(shB, R, sharpen));
-        float front = LedGiPanelFront(p, positionWS);
-        float vis = mask[p];
-        [branch]
-        if (shadowMode == 1 && front > 0.0 && max(max(d.r, d.g), max(d.b, max(s.r, max(s.g, s.b)))) > _LedGiShadowTaps.z)
-            vis = LedGiPanelShadow(p, positionWS, N, angle + p * 2.1);
-        vis *= front;
+        // the mask holds three panels; the others are not shadowed in this mode
+        float vis = (p < 3 ? mask[min(p, 2)] : 1.0) * LedGiPanelFront(p, positionWS);
         o.diffuse += vis * d;
         o.specular += vis * s;
     }
     return o;
 }
 
-// Comparison. The shape term comes from the volume; only the color is read from the one pixel the representative direction hits.
-LedGiLight LedGiSampleRepresentative(float3 positionWS, float3 N, float3 R, float perceptualRoughness)
+// Mode 8: three reads of the merged volume, whatever the panel count, times the screen-space ratio.
+// The mask holds (light with shadows) / (light without shadows) per color channel, computed at low resolution.
+LedGiLight LedGiSampleMergedRatio(float3 positionWS, float3 N, float3 R, float perceptualRoughness)
 {
     float3 uvw = LedGiVolumeUVW(positionWS, N);
-    float4 gf = SAMPLE_TEXTURE3D_LOD(_LedGiGeoF, ledgi_linear_clamp_sampler, uvw, 0);
-    float3 dir = normalize(gf.xyz + float3(0.0, 0.0, 1e-6));
+    float4 shR = SAMPLE_TEXTURE3D_LOD(_LedGiMergedShR, ledgi_linear_clamp_sampler, uvw, 0);
+    float4 shG = SAMPLE_TEXTURE3D_LOD(_LedGiMergedShG, ledgi_linear_clamp_sampler, uvw, 0);
+    float4 shB = SAMPLE_TEXTURE3D_LOD(_LedGiMergedShB, ledgi_linear_clamp_sampler, uvw, 0);
+    float4 cs = TransformWorldToHClip(positionWS);
+    float2 suv = cs.xy / cs.w * 0.5 + 0.5;
+    if (_ProjectionParams.x < 0.0)
+        suv.y = 1.0 - suv.y;
+    float3 ratio = LedGiSampleShadowMask(suv, cs.w);
 
-    float denom = dot(dir, _LedGiLedNormal.xyz);
-    float t = dot(_LedGiLedOrigin.xyz - positionWS, _LedGiLedNormal.xyz) / min(denom, -1e-4);
-    float3 rel = positionWS + dir * t - _LedGiLedOrigin.xyz;
-    float2 uv = float2(dot(rel, _LedGiLedAxisX.xyz) / dot(_LedGiLedAxisX.xyz, _LedGiLedAxisX.xyz),
-                       dot(rel, _LedGiLedAxisY.xyz) / dot(_LedGiLedAxisY.xyz, _LedGiLedAxisY.xyz));
-    int2 texel = int2(saturate(uv) * (_LedGiVideoSize.xy - 1.0) + 0.5);
-    float3 c = LOAD_TEXTURE2D_LOD(_LedGiVideo, texel, 0).rgb * _LedGiParams.x;
-
-    float4 basis = float4(gf.xyz * 0.5, gf.w * 0.25);
     LedGiLight o;
-    o.diffuse = c * LedGiEvalL1(basis, N, 1.0);
-    o.specular = c * LedGiEvalL1(basis, R, LedGiSpecularSharpen(perceptualRoughness));
+    o.diffuse = ratio * float3(LedGiEvalL1(shR, N, 1.0), LedGiEvalL1(shG, N, 1.0), LedGiEvalL1(shB, N, 1.0));
+    float sharpen = LedGiSpecularSharpen(perceptualRoughness);
+    o.specular = ratio * float3(LedGiEvalL1(shR, R, sharpen), LedGiEvalL1(shG, R, sharpen), LedGiEvalL1(shB, R, sharpen));
     return o;
 }
 
-// Comparison. Sums every tile per pixel as point lights. No occlusion. Specular still uses the volume.
-LedGiLight LedGiSampleReference(float3 positionWS, float3 N, float3 R, float perceptualRoughness)
-{
-    LedGiLight o = LedGiSampleVolume(positionWS, N, R, perceptualRoughness);
+// ---- LED bars (experiment): a second merged volume, added on top of whatever the panels give. No shadows. ----
+TEXTURE3D(_LedGiBarShR);
+TEXTURE3D(_LedGiBarShG);
+TEXTURE3D(_LedGiBarShB);
+float4 _LedGiBarVolMin;      // xyz: minimum corner of the bar volume
+float4 _LedGiBarVolInvSize;  // xyz: 1 / size
+float4 _LedGiBarParams;      // x: 1 while a bar volume is active, y: offset along the normal
 
-    int tx = (int)_LedGiTileCount.x;
-    int ty = (int)_LedGiTileCount.y;
-    float3 ax = _LedGiLedAxisX.xyz / tx;
-    float3 ay = _LedGiLedAxisY.xyz / ty;
-    float area = length(ax) * length(ay);
-    float3 sum = 0.0;
-    [loop]
-    for (int j = 0; j < ty; j++)
-    {
-        [loop]
-        for (int i = 0; i < tx; i++)
-        {
-            float3 center = _LedGiLedOrigin.xyz + ax * (i + 0.5) + ay * (j + 0.5);
-            float3 d = center - positionWS;
-            float d2 = dot(d, d);
-            float3 w = d * rsqrt(d2);
-            float cosL = saturate(dot(_LedGiLedNormal.xyz, -w));
-            float cosR = saturate(dot(N, w));
-            float3 c = LOAD_TEXTURE2D_LOD(_LedGiTiles, int2(i, j), 0).rgb;
-            sum += c * (area * cosL * cosR / (PI * d2 + area));
-        }
-    }
-    o.diffuse = sum * _LedGiParams.x;
+LedGiLight LedGiSampleBars(float3 positionWS, float3 N, float3 R, float perceptualRoughness)
+{
+    float3 uvw = (positionWS + N * _LedGiBarParams.y - _LedGiBarVolMin.xyz) * _LedGiBarVolInvSize.xyz;
+    float4 shR = SAMPLE_TEXTURE3D_LOD(_LedGiBarShR, ledgi_linear_clamp_sampler, uvw, 0);
+    float4 shG = SAMPLE_TEXTURE3D_LOD(_LedGiBarShG, ledgi_linear_clamp_sampler, uvw, 0);
+    float4 shB = SAMPLE_TEXTURE3D_LOD(_LedGiBarShB, ledgi_linear_clamp_sampler, uvw, 0);
+
+    LedGiLight o;
+    o.diffuse = float3(LedGiEvalL1(shR, N, 1.0), LedGiEvalL1(shG, N, 1.0), LedGiEvalL1(shB, N, 1.0));
+    float sharpen = LedGiSpecularSharpen(perceptualRoughness);
+    o.specular = float3(LedGiEvalL1(shR, R, sharpen), LedGiEvalL1(shG, R, sharpen), LedGiEvalL1(shB, R, sharpen));
     return o;
 }
 
@@ -323,19 +283,19 @@ float3 LedGiShade(float3 positionWS, float3 N, float3 V, float3 baseColor, float
     float3 R = reflect(-V, N);
 
     LedGiLight l;
-    if (mode == LEDGI_MODE_CONST)
-    {
-        l.diffuse = 0.1;
-        l.specular = 0.1;
-    }
-    else if (mode == LEDGI_MODE_SHADOWED || mode == LEDGI_MODE_PER_PANEL || mode == LEDGI_MODE_MASK)
-        l = LedGiSamplePanels(positionWS, N, R, perceptualRoughness, mode == LEDGI_MODE_SHADOWED ? 1 : (mode == LEDGI_MODE_MASK ? 2 : 0));
-    else if (mode == LEDGI_MODE_REPRESENTATIVE)
-        l = LedGiSampleRepresentative(positionWS, N, R, perceptualRoughness);
-    else if (mode == LEDGI_MODE_REFERENCE)
-        l = LedGiSampleReference(positionWS, N, R, perceptualRoughness);
+    if (mode == LEDGI_MODE_RATIO)
+        l = LedGiSampleMergedRatio(positionWS, N, R, perceptualRoughness);
     else
-        l = LedGiSampleVolume(positionWS, N, R, perceptualRoughness);
+        l = LedGiSamplePanelsMasked(positionWS, N, R, perceptualRoughness);
+
+    // In mode 8 the bars are already inside the merged volume.
+    [branch]
+    if (_LedGiBarParams.x > 0.5 && !(mode == LEDGI_MODE_RATIO && _LedGiAtlasParams.w > 0.5))
+    {
+        LedGiLight bars = LedGiSampleBars(positionWS, N, R, perceptualRoughness);
+        l.diffuse += bars.diffuse;
+        l.specular += bars.specular;
+    }
 
     float reflectivity = lerp(0.04, 1.0, metallic);
     float grazing = saturate(smoothness + reflectivity);
