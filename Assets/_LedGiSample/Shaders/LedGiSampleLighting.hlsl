@@ -60,7 +60,7 @@ TEXTURE2D_ARRAY(_LedGiShadowMaps);            // distance seen from the panel ce
 SamplerState ledgi_shadow_point_clamp_sampler;
 float4x4 _LedGiPanelShadowVP[LEDGI_MAX_PANELS];    // world -> shadow map clip space (w is the forward distance)
 float4 _LedGiShadowParams;                    // x: light size (m), y: tan(half field of view), z: depth bias (m), w: offset along the normal (m)
-float4 _LedGiShadowTaps;                      // x: blocker search samples, y: filter samples, z: panels darker than this skip the shadow test
+float4 _LedGiShadowTaps;                      // x: blocker search samples, y: filter samples, z: panels darker than this skip the shadow test, w: pull-back of the shadow map's eye behind the panel (m)
 TEXTURE2D(_LedGiShadowMask);                  // rgb: visible fraction of panels 0..2 (screen space), a: forward distance of that pixel (m)
 float4 _LedGiShadowMaskSize;                  // xy: mask size in pixels, zw: 1 / size
 float4 _LedGiAtlasParams;                     // x: panel count, y: voxels along x of one panel, z: flip the shadow maps, w: 1 when the merged volume holds the bars
@@ -110,7 +110,11 @@ float LedGiPanelShadow(int panel, float3 positionWS, float3 N, float angle)
 {
     float4 clip = mul(_LedGiPanelShadowVP[panel], float4(positionWS + N * _LedGiShadowParams.w, 1.0));
     float zr = clip.w;
-    if (zr <= 0.05)
+    // The map is drawn from pullBack meters behind the panel: distances in the map are measured from there, while
+    // the width of the penumbra depends on the distances from the panel itself.
+    float pullBack = _LedGiShadowTaps.w;
+    float zrPanel = zr - pullBack;
+    if (zrPanel <= 0.05)
         return 1.0;
     float2 uv = clip.xy / zr * 0.5 + 0.5;
     if (any(uv < 0.0) || any(uv > 1.0))
@@ -124,8 +128,8 @@ float LedGiPanelShadow(int panel, float3 positionWS, float3 N, float angle)
 
     // blocker search
     int searchCount = (int)_LedGiShadowTaps.x;
-    float zbMin = max(0.4, zr * 0.25);
-    float searchRadius = halfLight * (zr - zbMin) / zr * invFrustum / zbMin;
+    float zbMin = max(0.4, zrPanel * 0.25);
+    float searchRadius = halfLight * (zrPanel - zbMin) / zrPanel * invFrustum / (zbMin + pullBack);
     float blockerSum = 0.0;
     float blockerCount = 0.0;
     [loop]
@@ -143,7 +147,7 @@ float LedGiPanelShadow(int panel, float3 positionWS, float3 N, float angle)
         return 1.0;
 
     float zb = blockerSum / blockerCount;
-    float penumbra = halfLight * (zr - zb) / max(zb, 0.05); // half width of the penumbra on the receiver (m)
+    float penumbra = halfLight * (zr - zb) / max(zb - pullBack, 0.05); // half width of the penumbra on the receiver (m)
     float filterRadius = max(penumbra * invFrustum / zr, 0.0006);
 
     int filterCount = (int)_LedGiShadowTaps.y;

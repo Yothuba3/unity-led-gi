@@ -319,13 +319,13 @@ public static class LedGiSampleGizmos
         }
     }
 
-    public static void DrawShadowFrustum(Vector3 origin, Vector3 axisX, Vector3 axisY, Vector3 normal, float fov, float length)
+    public static void DrawShadowFrustum(Vector3 origin, Vector3 axisX, Vector3 axisY, Vector3 normal, float fov, float length, float pullBack)
     {
         Vector3 n = normal.normalized;
-        Vector3 eye = origin + (axisX + axisY) * 0.5f + n * 0.01f;
+        Vector3 eye = origin + (axisX + axisY) * 0.5f + n * (0.01f - pullBack);
         Gizmos.matrix = Matrix4x4.TRS(eye, Quaternion.LookRotation(n, axisY.normalized), Vector3.one);
         Gizmos.color = FrustumColor;
-        Gizmos.DrawFrustum(Vector3.zero, Mathf.Min(fov, 179f), length, 0.05f, 1f);
+        Gizmos.DrawFrustum(Vector3.zero, Mathf.Min(fov, 179f), pullBack + length, pullBack + 0.05f, 1f);
         Gizmos.matrix = Matrix4x4.identity;
     }
 }

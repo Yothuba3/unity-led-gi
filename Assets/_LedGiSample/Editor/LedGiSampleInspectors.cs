@@ -9,11 +9,12 @@ internal static class LedGiSampleInspectorUI
     private static GUIStyle statStyle;
     private static GUIStyle badgeStyle;
 
-    public static readonly int[] StagePatternValues = { 0, 1, 2, 3, 4, 5 };
+    public static readonly int[] StagePatternValues = { 0, 1, 2, 3, 4, 5, 6 };
     public static readonly GUIContent[] PatternNames =
     {
         new GUIContent("Red / Blue Split"), new GUIContent("White"), new GUIContent("Single Pixel"), new GUIContent("Sparse Dots"),
         new GUIContent("Color Plasma"), new GUIContent("Waves + Flash"),
+        new GUIContent("Show Reel", "Five scenes of 4 seconds in a loop, on black and in cool colors: scan line, wipe to black, falling line, panel chase, swell."),
     };
 
     public static void Title(string title, bool ready, string notReadyReason)
@@ -232,11 +233,15 @@ public sealed class LedGiSampleStageEditor : Editor
                 LedGiSampleInspectorUI.PatternNames, LedGiSampleInspectorUI.StagePatternValues);
             EditorGUILayout.PropertyField(P("patternTime"), new GUIContent("Time", P("patternTime").tooltip));
             EditorGUILayout.PropertyField(P("animate"), new GUIContent("Animate In Play Mode", P("animate").tooltip));
-            SerializedProperty gain = P("panelGain");
-            Vector4 g = gain.vector4Value;
-            for (int i = 0; i < Mathf.Min(panelCount, 4); i++)
-                g[i] = EditorGUILayout.Slider(new GUIContent("Panel " + i + " Brightness", gain.tooltip), g[i], 0f, 1f);
-            gain.vector4Value = g;
+            // panels 0 to 3 are kept in panelGain, panels 4 to 7 in panelGainHigh
+            for (int first = 0; first < Mathf.Min(panelCount, 8); first += 4)
+            {
+                SerializedProperty gain = P(first == 0 ? "panelGain" : "panelGainHigh");
+                Vector4 g = gain.vector4Value;
+                for (int i = first; i < Mathf.Min(panelCount, first + 4); i++)
+                    g[i - first] = EditorGUILayout.Slider(new GUIContent("Panel " + i + " Brightness", gain.tooltip), g[i - first], 0f, 1f);
+                gain.vector4Value = g;
+            }
         }
 
         if (LedGiSampleInspectorUI.Section("stage.lighting", "Lighting"))
@@ -261,6 +266,7 @@ public sealed class LedGiSampleStageEditor : Editor
                 EditorGUILayout.PropertyField(P("renderShadowMaps"), new GUIContent("Update Every Frame", P("renderShadowMaps").tooltip));
                 EditorGUILayout.PropertyField(P("skinnedCasters"), new GUIContent("Skinned Mesh Casters", P("skinnedCasters").tooltip));
                 EditorGUILayout.Slider(P("shadowFov"), 60f, 175f, new GUIContent("Field Of View", P("shadowFov").tooltip));
+                EditorGUILayout.PropertyField(P("shadowPullBack"), new GUIContent("Pull Back", P("shadowPullBack").tooltip));
                 EditorGUILayout.PropertyField(P("lightSize"), new GUIContent("Light Size", P("lightSize").tooltip));
                 EditorGUILayout.PropertyField(P("shadowBias"), new GUIContent("Depth Bias", P("shadowBias").tooltip));
                 EditorGUILayout.PropertyField(P("shadowNormalOffset"), new GUIContent("Normal Offset", P("shadowNormalOffset").tooltip));
@@ -282,9 +288,25 @@ public sealed class LedGiSampleStageEditor : Editor
             if (P("fog").boolValue && !P("shadowed").boolValue)
                 EditorGUILayout.HelpBox("The fog needs per-panel volumes. Enable Shadows > Per-Panel Volumes.", MessageType.Warning);
             EditorGUILayout.PropertyField(P("fogDensity"), new GUIContent("Density", P("fogDensity").tooltip));
+            EditorGUILayout.PropertyField(P("fogAttenuatesLight"), new GUIContent("Dim Light With Distance", P("fogAttenuatesLight").tooltip));
             EditorGUILayout.PropertyField(P("fogMaxDistance"), new GUIContent("Max Distance", P("fogMaxDistance").tooltip));
-            EditorGUILayout.IntSlider(P("fogSteps"), 4, 128, new GUIContent("Steps", P("fogSteps").tooltip));
-            EditorGUILayout.IntSlider(P("fogDownscale"), 1, 4, new GUIContent("Downscale", P("fogDownscale").tooltip));
+            EditorGUILayout.PropertyField(P("fogRegularLights"), new GUIContent("Point And Spot Lights", P("fogRegularLights").tooltip));
+            using (new EditorGUI.DisabledScope(!P("fogRegularLights").boolValue))
+            {
+                EditorGUILayout.PropertyField(P("fogRegularLightIntensity"), new GUIContent("Light Brightness", P("fogRegularLightIntensity").tooltip));
+                EditorGUILayout.PropertyField(P("fogSharpSpotBeams"), new GUIContent("Sharp Spot Beams", P("fogSharpSpotBeams").tooltip));
+                using (new EditorGUI.DisabledScope(!P("fogSharpSpotBeams").boolValue))
+                {
+                    EditorGUI.indentLevel++;
+                    EditorGUILayout.PropertyField(P("fogBeamShadows"), new GUIContent("Beam Shadows", P("fogBeamShadows").tooltip));
+                    using (new EditorGUI.DisabledScope(!P("fogBeamShadows").boolValue))
+                        EditorGUILayout.IntSlider(P("fogBeamShadowDownscale"), 1, 4, new GUIContent("Shadow Downscale", P("fogBeamShadowDownscale").tooltip));
+                    EditorGUILayout.PropertyField(P("fogBeamCookies"), new GUIContent("Beam Cookies", P("fogBeamCookies").tooltip));
+                    EditorGUILayout.IntSlider(P("fogBeamReferenceSteps"), 0, 128, new GUIContent("Reference Ray March", P("fogBeamReferenceSteps").tooltip));
+                    EditorGUI.indentLevel--;
+                }
+            }
+            EditorGUILayout.PropertyField(P("fogFroxelResolution"), new GUIContent("Grid Size", P("fogFroxelResolution").tooltip));
         }
 
         if (LedGiSampleInspectorUI.Section("stage.setup", "Setup (baked layout)", false))

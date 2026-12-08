@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using UnityEngine;
+using UnityEngine.Experimental.Rendering;
 using UnityEngine.Rendering;
 using UnityEngine.Rendering.Universal;
 
@@ -55,8 +56,10 @@ public sealed class LedGiSampleStage : MonoBehaviour
     public int patternMode = 5;
     [Tooltip("Time fed to the test pattern. Driven by the game time in play mode when Animate is on.")]
     public float patternTime;
-    [Tooltip("Brightness of each panel's image (for checking one panel at a time).")]
+    [Tooltip("Brightness of each panel's image, panels 0 to 3 (for checking one panel at a time).")]
     public Vector4 panelGain = Vector4.one;
+    [Tooltip("Brightness of each panel's image, panels 4 to 7.")]
+    public Vector4 panelGainHigh = Vector4.one;
     [Tooltip("Advance Pattern Time automatically in play mode.")]
     public bool animate = true;
 
@@ -77,6 +80,8 @@ public sealed class LedGiSampleStage : MonoBehaviour
     public int shadowResolution = 2048;
     [Tooltip("Field of view of each panel's shadow map (degrees).")]
     public float shadowFov = 150f;
+    [Tooltip("How far behind the panel its shadow map is drawn from (meters).\n\n0: from the center of the panel. The shadow of an object close to the panel spreads out sharply.\nLarger: the shadows spread less, towards parallel light. Whatever is behind the panel is still left out.")]
+    public float shadowPullBack;
     [Tooltip("Size of the light used for the penumbra width (meters).")]
     public float lightSize = 3.5f;
     [Tooltip("Depth bias of the shadow test (meters).")]
@@ -100,14 +105,28 @@ public sealed class LedGiSampleStage : MonoBehaviour
 
     [Tooltip("Add the LED light fog automatically to every camera. Needs Per-Panel Volumes.")]
     public bool fog;
-    [Tooltip("Resolution divisor of the fog buffer.")]
-    public int fogDownscale = 2;
+    [Tooltip("Size of the camera-aligned grid (froxels) the fog is computed on: cells across, cells down, slices in depth. The cost of the fog depends on this, not on the screen resolution.")]
+    public Vector3Int fogFroxelResolution = new Vector3Int(160, 90, 96);
     [Tooltip("Fog density (per meter).")]
     public float fogDensity = 0.04f;
-    [Tooltip("Maximum distance marched through the volume, measured from where the view ray enters it (meters). The distance from the camera to the volume does not count.")]
+    [Tooltip("The fog also dims the light on its way from a panel to the fog (by the distance to the panel), so each part of the fog is lit mostly by the panels near it. Off: a panel lights the fog at any distance as if the air were clear. Surfaces and the LED bars are not affected.")]
+    public bool fogAttenuatesLight = true;
+    [Tooltip("Maximum distance covered inside the volume, measured from where the view enters it (meters). The distance from the camera to the volume does not count.")]
     public float fogMaxDistance = 40f;
-    [Tooltip("Ray-march steps of the fog.")]
-    public int fogSteps = 32;
+    [Tooltip("The point and spot lights of the scene light the fog too (at most 128 of them). They cast no shadows in the fog: their light passes through objects. Directional lights are not included.")]
+    public bool fogRegularLights = true;
+    [Tooltip("Brightness of the point and spot lights in the fog. 1 matches the light they give to surfaces.")]
+    public float fogRegularLightIntensity = 1f;
+    [Tooltip("Draw the beam of each spot light as a cone and compute its light per screen pixel, so the beam has a clean edge. The cost depends on how much of the screen the beams cover, not on the number of lights. Off: the spot lights go through the fog grid like the point lights (soft, stepped edges).")]
+    public bool fogSharpSpotBeams = true;
+    [Tooltip("The beams show the shadows of the scene: objects cut dark shafts into them. Only how much of each view ray is lit is counted, at reduced resolution, and multiplied onto the beam. Uses the shadow maps URP draws for the lights, so the light needs shadows enabled and must lie within the shadow distance of the URP asset.")]
+    public bool fogBeamShadows = true;
+    [Tooltip("Resolution divisor of the pass that counts the lit part of each view ray. 2 is a good default; 4 is cheaper but thin shadows get blocky; 1 is as sharp as the screen.")]
+    public int fogBeamShadowDownscale = 2;
+    [Tooltip("The beams show the cookie (gobo) of their light. The cookie is added up along every line of the image once, into a table; a pixel then reads the table 7 times, whatever the light or the camera do. The cookie counts as a grayscale image here. At most 8 different cookies.")]
+    public bool fogBeamCookies = true;
+    [Tooltip("For comparisons only: draw the beams with a plain ray march of this many steps (shadow map and cookie read at every step) instead. 0: off.")]
+    public int fogBeamReferenceSteps;
 
     [Tooltip("Scene view gizmos for the volume, the panels and the shadow maps.")]
     public LedGiSampleGizmoSettings gizmos = new LedGiSampleGizmoSettings();
@@ -133,8 +152,18 @@ public sealed class LedGiSampleStage : MonoBehaviour
     private MaterialPropertyBlock block;
     private RenderTexture shadowMaps;
     private RenderTexture fogDepth;
-    private RenderTexture fogA;
-    private RenderTexture fogB;
+    private RenderTexture froxelScatter;    // froxel fog: scattered light and extinction per cell
+    private RenderTexture froxelIntegrated; // froxel fog: accumulated along the view direction
+    private Vector4 froxelParams;
+    private const float FroxelExponent = 1.5f; // slice distribution: thinner slices near the camera
+    // pass indices of Hidden/LedGiSample/Fog
+    private const int BlurPass = 0;
+    private const int MaskPass = 1;
+    private const int RatioPass = 2;
+    public const int FroxelCompositePass = 3;
+    public const int SpotBeamPass = 4;
+    public const int BeamRatioPass = 5;
+    public const int BeamRatioResolvePass = 6;
     private RenderTexture maskDepth;
     private RenderTexture maskA;
     private RenderTexture maskB;
@@ -142,6 +171,22 @@ public sealed class LedGiSampleStage : MonoBehaviour
     private Material fogMaterial;
     private readonly Matrix4x4[] shadowVP = new Matrix4x4[MaxPanels];
     private readonly Vector4[] panelPlanes = new Vector4[MaxPanels];
+    private readonly Vector4[] fogPanelOrigins = new Vector4[MaxPanels];
+    private readonly Vector4[] fogPanelAxesX = new Vector4[MaxPanels];
+    private readonly Vector4[] fogPanelAxesY = new Vector4[MaxPanels];
+    public const int MaxFogLights = 128; // FOG_MAX_LIGHTS in LedGiSample.compute
+    private readonly Vector4[] fogLightPositions = new Vector4[MaxFogLights];
+    private readonly Vector4[] fogLightColors = new Vector4[MaxFogLights];
+    private readonly Vector4[] fogLightDirections = new Vector4[MaxFogLights];
+    private readonly LedGiSampleBeams beams = new LedGiSampleBeams(); // spot lights drawn as cones
+    private readonly Texture[] beamCookies = new Texture[MaxFogLights];
+    private readonly Dictionary<Texture, RenderTexture> beamTables = new Dictionary<Texture, RenderTexture>(); // per cookie image
+    private readonly List<Texture> deadCookies = new List<Texture>();
+    private const int MaxBeamTables = 8;
+    // size of a cookie table: places along a line, offsets of a line from the center, directions of a line (0 .. pi, both ends)
+    private const int BeamTablePlaces = 128, BeamTableOffsets = 128, BeamTableDirections = 257;
+    private Light[] sceneLights = Array.Empty<Light>();
+    private float sceneLightsTime = float.MinValue;
     public const int MaxPanels = 8; // LEDGI_MAX_PANELS in LedGiSampleLighting.hlsl
     private readonly List<Renderer> casters = new List<Renderer>();
     private readonly Vector3[] frustumCorners = new Vector3[4];
@@ -159,8 +204,8 @@ public sealed class LedGiSampleStage : MonoBehaviour
         public RenderTexture maskA;
         public RenderTexture maskB;
         public RenderTexture fogDepth;
-        public RenderTexture fogA;
-        public RenderTexture fogB;
+        public RenderTexture froxelScatter;
+        public RenderTexture froxelIntegrated;
     }
 
     private readonly Dictionary<Camera, CameraTargets> cameraTargets = new Dictionary<Camera, CameraTargets>();
@@ -173,6 +218,9 @@ public sealed class LedGiSampleStage : MonoBehaviour
     private int kTileAverage;
     private int kVolumeUpdate;
     private int kVolumeMerge;
+    private int kFogInject;
+    private int kFogIntegrate;
+    private int kBeamLineTable;
 
     public RenderTexture Tiles => tiles;
     public RenderTexture ShadowMaps => shadowMaps;
@@ -213,7 +261,7 @@ public sealed class LedGiSampleStage : MonoBehaviour
             LedGiSampleGizmos.DrawPanel(p.origin, p.axisX, p.axisY, p.normal, tilesX, tilesY, gizmos,
                 Ready ? gizmoReadback.Tiles : null, gizmoReadback.TilesWidth, i * tilesX, "Panel " + i);
             if (gizmos.shadowFrustum && shadowed)
-                LedGiSampleGizmos.DrawShadowFrustum(p.origin, p.axisX, p.axisY, p.normal, shadowFov, 3f);
+                LedGiSampleGizmos.DrawShadowFrustum(p.origin, p.axisX, p.axisY, p.normal, shadowFov, 3f, Mathf.Max(shadowPullBack, 0f));
         }
     }
 #endif
@@ -279,43 +327,57 @@ public sealed class LedGiSampleStage : MonoBehaviour
             own = new CameraTargets();
             cameraTargets.Add(cam, own);
         }
-        // AppendShadowMask / AppendFogMarch work on the mask* / fog* fields, so swap this camera's set in and out.
+        // AppendShadowMask / AppendFogFroxels work on the mask* / fog* / froxel* fields, so swap this camera's set in and out.
         RenderTexture keepMaskDepth = maskDepth, keepMaskA = maskA, keepMaskB = maskB;
-        RenderTexture keepFogDepth = fogDepth, keepFogA = fogA, keepFogB = fogB;
+        RenderTexture keepFogDepth = fogDepth;
         maskDepth = own.maskDepth;
         maskA = own.maskA;
         maskB = own.maskB;
         fogDepth = own.fogDepth;
-        fogA = own.fogA;
-        fogB = own.fogB;
+        RenderTexture keepFroxelScatter = froxelScatter, keepFroxelIntegrated = froxelIntegrated;
+        froxelScatter = own.froxelScatter;
+        froxelIntegrated = own.froxelIntegrated;
 
         cmd.Clear();
         if (wantMask)
             AppendShadowMask(cmd, cam, width, height, Mathf.Max(shadowMaskDownscale, 1), true, shadowMaskFlipY);
+        RenderTexture compositeDepth = null;
         if (wantFog)
-            AppendFogMarch(cmd, cam, width, height, true, shadowMaskFlipY);
+        {
+            // The shadow mask has just drawn the same depth, so the fog does not draw it again.
+            compositeDepth = wantMask ? maskDepth : null;
+            wantFog = AppendFogFroxels(cmd, cam, width, height, ref compositeDepth, shadowMaskFlipY, fogSharpSpotBeams);
+        }
         Graphics.ExecuteCommandBuffer(cmd);
 
         if (wantFog)
         {
             if (fogPass == null)
                 fogPass = new LedGiSampleFogCompositePass();
-            fogPass.Setup(fogMaterial, fogA, fogDepth);
+            fogPass.Setup(fogMaterial, froxelIntegrated, froxelParams, compositeDepth);
+            float density = Mathf.Max(fogDensity, 0f);
+            GroupBeams();
+            beams.parameters = new Vector4(density, fogAttenuatesLight ? density : 0f, 0.25f * Mathf.Max(fogRegularLightIntensity, 0f), 0f);
+            beams.tableSize = new Vector4(BeamTablePlaces, BeamTableOffsets, BeamTableDirections, 0f);
+            beams.castShadows = fogBeamShadows;
+            beams.shadowDownscale = fogBeamShadowDownscale;
+            beams.referenceSteps = Mathf.Clamp(fogBeamReferenceSteps, 0, 256);
+            fogPass.SetupBeams(beams);
             cam.GetUniversalAdditionalCameraData().scriptableRenderer.EnqueuePass(fogPass);
         }
+        own.froxelScatter = froxelScatter;
+        own.froxelIntegrated = froxelIntegrated;
+        froxelScatter = keepFroxelScatter;
+        froxelIntegrated = keepFroxelIntegrated;
 
         own.maskDepth = maskDepth;
         own.maskA = maskA;
         own.maskB = maskB;
         own.fogDepth = fogDepth;
-        own.fogA = fogA;
-        own.fogB = fogB;
         maskDepth = keepMaskDepth;
         maskA = keepMaskA;
         maskB = keepMaskB;
         fogDepth = keepFogDepth;
-        fogA = keepFogA;
-        fogB = keepFogB;
     }
 
     private void PurgeCameraTargets(bool all)
@@ -330,8 +392,8 @@ public sealed class LedGiSampleStage : MonoBehaviour
             Destroy(ref t.maskA);
             Destroy(ref t.maskB);
             Destroy(ref t.fogDepth);
-            Destroy(ref t.fogA);
-            Destroy(ref t.fogB);
+            Destroy(ref t.froxelScatter);
+            Destroy(ref t.froxelIntegrated);
             deadCameras.Add(pair.Key);
         }
         if (all)
@@ -391,6 +453,20 @@ public sealed class LedGiSampleStage : MonoBehaviour
         SetGlobals();
     }
 
+    /// <summary>Brightness of one panel's image (0 to 1). Panels 0 to 3 are kept in panelGain, 4 to 7 in panelGainHigh.</summary>
+    public float GetPanelGain(int panel)
+    {
+        return panel < 4 ? panelGain[panel] : (panel < 8 ? panelGainHigh[panel - 4] : 1f);
+    }
+
+    public void SetPanelGain(int panel, float gain)
+    {
+        if (panel < 4)
+            panelGain[panel] = gain;
+        else if (panel < 8)
+            panelGainHigh[panel - 4] = gain;
+    }
+
     /// <summary>Generates the test image (in production each panel image comes here).</summary>
     public void AppendPattern(CommandBuffer c)
     {
@@ -399,7 +475,7 @@ public sealed class LedGiSampleStage : MonoBehaviour
             c.SetComputeIntParam(compute, "_PatternMode", patternMode);
             c.SetComputeFloatParam(compute, "_PatternTime", patternTime);
             c.SetComputeVectorParam(compute, "_PatternPixel", new Vector4(960f, 400f, 0.05f, 0f));
-            c.SetComputeVectorParam(compute, "_PatternUv", new Vector4(i, 1f / targets.Count, 1f - (i < 4 ? panelGain[i] : 1f), 0f));
+            c.SetComputeVectorParam(compute, "_PatternUv", new Vector4(i, 1f / targets.Count, 1f - GetPanelGain(i), 0f));
             c.SetComputeTextureParam(compute, kPattern, "_Dst", targets[i].video);
             c.DispatchCompute(compute, kPattern, Groups(VideoWidth, 8), Groups(VideoHeight, 8), 1);
         }
@@ -506,7 +582,7 @@ public sealed class LedGiSampleStage : MonoBehaviour
         {
             Shader.SetGlobalTexture("_LedGiShadowMaps", shadowMaps);
             Shader.SetGlobalMatrixArray("_LedGiPanelShadowVP", shadowVP);
-            Shader.SetGlobalVector("_LedGiShadowTaps", new Vector4(searchTaps, filterTaps, shadowSkipThreshold, 0f));
+            Shader.SetGlobalVector("_LedGiShadowTaps", new Vector4(searchTaps, filterTaps, shadowSkipThreshold, Mathf.Max(shadowPullBack, 0f)));
             Shader.SetGlobalVector("_LedGiShadowParams", new Vector4(lightSize,
                 Mathf.Tan(shadowFov * 0.5f * Mathf.Deg2Rad), shadowBias, shadowNormalOffset));
         }
@@ -545,7 +621,10 @@ public sealed class LedGiSampleStage : MonoBehaviour
         }
     }
 
-    /// <summary>Draws the forward distance seen from the center of each panel. Only needed on frames where the set moved.</summary>
+    /// <summary>
+    /// Draws the forward distance seen from the center of each panel, or from shadowPullBack meters behind it.
+    /// Only needed on frames where the set moved.
+    /// </summary>
     public void AppendShadowMaps(CommandBuffer c)
     {
         if (!shadowed || shadowMaps == null || !renderShadowMaps)
@@ -554,12 +633,14 @@ public sealed class LedGiSampleStage : MonoBehaviour
             depthMaterial = new Material(Shader.Find("Hidden/LedGiSample/Depth")) { hideFlags = HideFlags.HideAndDontSave };
         CollectCasters(false);
         // Far enough to cover the whole volume from any panel (the map stores linear distance, so the range is free).
-        Matrix4x4 proj = Matrix4x4.Perspective(shadowFov, 1f, 0.05f, Mathf.Max(80f, volumeSize.magnitude * 1.5f));
+        // With a pull-back the near plane stays just in front of the panel, so nothing behind the panel casts a shadow.
+        float back = Mathf.Max(shadowPullBack, 0f);
+        Matrix4x4 proj = Matrix4x4.Perspective(shadowFov, 1f, back + 0.05f, back + Mathf.Max(80f, volumeSize.magnitude * 1.5f));
         for (int i = 0; i < panels.Count && i < shadowVP.Length; i++)
         {
             Panel panel = panels[i];
             Vector3 normal = panel.normal.normalized;
-            Vector3 eye = panel.origin + panel.axisX * 0.5f + panel.axisY * 0.5f + normal * 0.01f;
+            Vector3 eye = panel.origin + panel.axisX * 0.5f + panel.axisY * 0.5f + normal * (0.01f - back);
             Matrix4x4 view = Matrix4x4.Scale(new Vector3(1f, 1f, -1f))
                 * Matrix4x4.TRS(eye, Quaternion.LookRotation(normal, panel.axisY.normalized), Vector3.one).inverse;
             shadowVP[i] = proj * view;
@@ -583,69 +664,323 @@ public sealed class LedGiSampleStage : MonoBehaviour
 
     /// <summary>
     /// Adds the LED fog to target. Call it after the camera has rendered (with cam.targetTexture set to target).
-    /// The fog is marched at reduced resolution, blurred, then added.
+    /// drawDepth: draw the scene depth for the fog here; pass false to reuse the depth of the previous call.
     /// </summary>
     public void AppendFog(CommandBuffer c, Camera cam, RenderTexture target, bool drawDepth, bool flipY)
     {
-        AppendFogMarch(c, cam, target.width, target.height, drawDepth, flipY);
-        c.SetGlobalVector("_LedGiFogSourceSize", new Vector4(fogA.width, fogA.height, 1f / fogA.width, 1f / fogA.height));
+        RenderTexture depth = drawDepth ? null : fogDepth;
+        // Here the spot lights always go through the grid: the beam cones are drawn by the automatic per-camera pass only.
+        if (!AppendFogFroxels(c, cam, target.width, target.height, ref depth, flipY, false))
+            return;
+        c.SetGlobalTexture("_LedGiFogDepth", depth);
+        c.SetGlobalTexture("_LedGiFogFroxels", froxelIntegrated);
+        c.SetGlobalVector("_LedGiFogFroxelParams", froxelParams);
         c.SetRenderTarget(target);
-        c.DrawProcedural(Matrix4x4.identity, fogMaterial, 2, MeshTopology.Triangles, 3, 1);
+        c.DrawProcedural(Matrix4x4.identity, fogMaterial, FroxelCompositePass, MeshTopology.Triangles, 3, 1);
     }
 
-    /// <summary>Marches and blurs the fog into fogA. The result is added to the camera color separately.</summary>
-    private void AppendFogMarch(CommandBuffer c, Camera cam, int width, int height, bool drawDepth, bool flipY)
+    /// <summary>
+    /// Froxel fog: fills a camera-aligned grid with the light scattered in each cell (per-panel volumes x shadow maps) and
+    /// accumulates it along the view direction. The result is added to the camera color separately, with one read per pixel.
+    /// depth: forward distance of the scene seen from the camera; pass null to have it drawn here.
+    /// spotBeams: leave the spot lights out of the grid (the caller draws their beams as cones, see beams).
+    /// Returns false when the volume is not in front of the camera (nothing to add).
+    /// </summary>
+    private bool AppendFogFroxels(CommandBuffer c, Camera cam, int width, int height, ref RenderTexture depth, bool flipY, bool spotBeams)
     {
+        beams.count = 0;
         if (fogMaterial == null)
             fogMaterial = new Material(Shader.Find("Hidden/LedGiSample/Fog")) { hideFlags = HideFlags.HideAndDontSave };
         if (depthMaterial == null)
             depthMaterial = new Material(Shader.Find("Hidden/LedGiSample/Depth")) { hideFlags = HideFlags.HideAndDontSave };
-        if (fogDepth == null || fogDepth.width != width || fogDepth.height != height
-            || fogA.width != width / fogDownscale)
+
+        // The fog exists inside the volume only, so the slices cover just the depth range the volume occupies.
+        Transform t = cam.transform;
+        float nearest = float.MaxValue, farthest = float.MinValue;
+        for (int i = 0; i < 8; i++)
         {
-            Destroy(ref fogDepth);
-            Destroy(ref fogA);
-            Destroy(ref fogB);
-            fogDepth = new RenderTexture(width, height, 24, RenderTextureFormat.RFloat, RenderTextureReadWrite.Linear)
-            {
-                filterMode = FilterMode.Point, hideFlags = HideFlags.HideAndDontSave,
-            };
-            fogDepth.Create();
-            fogA = MakeFog(width / fogDownscale, height / fogDownscale);
-            fogB = MakeFog(width / fogDownscale, height / fogDownscale);
+            Vector3 corner = volumeMin + Vector3.Scale(volumeSize, new Vector3(i & 1, (i >> 1) & 1, (i >> 2) & 1));
+            float forward = Vector3.Dot(corner - t.position, t.forward);
+            nearest = Mathf.Min(nearest, forward);
+            farthest = Mathf.Max(farthest, forward);
+        }
+        float start = Mathf.Max(nearest, cam.nearClipPlane);
+        float end = Mathf.Min(Mathf.Min(farthest, cam.farClipPlane), start + Mathf.Max(fogMaxDistance, 0.01f));
+        if (end <= start + 0.01f)
+            return false;
+
+        Vector3Int size = new Vector3Int(Mathf.Clamp(fogFroxelResolution.x, 8, 512), Mathf.Clamp(fogFroxelResolution.y, 8, 512),
+            Mathf.Clamp(fogFroxelResolution.z, 8, 512));
+        if (froxelScatter == null || froxelScatter.width != size.x || froxelScatter.height != size.y || froxelScatter.volumeDepth != size.z)
+        {
+            Destroy(ref froxelScatter);
+            Destroy(ref froxelIntegrated);
+            froxelScatter = MakeFroxels(size);
+            froxelIntegrated = MakeFroxels(size);
         }
 
-        if (drawDepth)
+        if (depth == null)
         {
+            if (fogDepth == null || fogDepth.width != width || fogDepth.height != height)
+            {
+                Destroy(ref fogDepth);
+                fogDepth = new RenderTexture(width, height, 24, RenderTextureFormat.RFloat, RenderTextureReadWrite.Linear)
+                {
+                    filterMode = FilterMode.Point, hideFlags = HideFlags.HideAndDontSave,
+                };
+                fogDepth.Create();
+            }
             CollectCasters(true);
             c.SetRenderTarget(fogDepth);
             c.ClearRenderTarget(true, true, new Color(1e5f, 0f, 0f, 0f));
             c.SetViewProjectionMatrices(cam.worldToCameraMatrix, cam.projectionMatrix);
             foreach (Renderer r in casters)
                 c.DrawRenderer(r, depthMaterial, 0, 0);
+            depth = fogDepth;
         }
 
         cam.CalculateFrustumCorners(new Rect(0f, 0f, 1f, 1f), 1f, Camera.MonoOrStereoscopicEye.Mono, frustumCorners);
-        Transform t = cam.transform;
-        c.SetGlobalVector("_LedGiFogRayBL", t.TransformVector(frustumCorners[0]));
-        c.SetGlobalVector("_LedGiFogRayTL", t.TransformVector(frustumCorners[1]));
-        c.SetGlobalVector("_LedGiFogRayTR", t.TransformVector(frustumCorners[2]));
-        c.SetGlobalVector("_LedGiFogRayBR", t.TransformVector(frustumCorners[3]));
+        Vector4 rayBL = t.TransformVector(frustumCorners[0]), rayTL = t.TransformVector(frustumCorners[1]);
+        Vector4 rayTR = t.TransformVector(frustumCorners[2]), rayBR = t.TransformVector(frustumCorners[3]);
+        c.SetGlobalVector("_LedGiFogRayBL", rayBL);
+        c.SetGlobalVector("_LedGiFogRayTL", rayTL);
+        c.SetGlobalVector("_LedGiFogRayTR", rayTR);
+        c.SetGlobalVector("_LedGiFogRayBR", rayBR);
         c.SetGlobalVector("_LedGiFogCamPos", t.position);
-        c.SetGlobalVector("_LedGiFogParams", new Vector4(fogDensity, fogMaxDistance, fogSteps, flipY ? 1f : 0f));
-        c.SetGlobalTexture("_LedGiFogDepth", fogDepth);
+        c.SetGlobalVector("_LedGiFogParams", new Vector4(fogDensity, fogMaxDistance, 0f, flipY ? 1f : 0f));
+        froxelParams = new Vector4(start, 1f / (end - start), 1f / FroxelExponent, size.z);
 
-        c.SetRenderTarget(fogA);
-        c.DrawProcedural(Matrix4x4.identity, fogMaterial, 0, MeshTopology.Triangles, 3, 1);
-        c.SetGlobalTexture("_LedGiFogSource", fogA);
-        c.SetGlobalVector("_LedGiFogTexel", new Vector4(1.5f / fogA.width, 0f, 0f, 0f));
-        c.SetRenderTarget(fogB);
-        c.DrawProcedural(Matrix4x4.identity, fogMaterial, 1, MeshTopology.Triangles, 3, 1);
-        c.SetGlobalTexture("_LedGiFogSource", fogB);
-        c.SetGlobalVector("_LedGiFogTexel", new Vector4(0f, 1.5f / fogA.height, 0f, 0f));
-        c.SetRenderTarget(fogA);
-        c.DrawProcedural(Matrix4x4.identity, fogMaterial, 1, MeshTopology.Triangles, 3, 1);
-        c.SetGlobalTexture("_LedGiFogSource", fogA);
+        Texture barR = Shader.GetGlobalTexture("_LedGiBarShR");
+        Texture barG = Shader.GetGlobalTexture("_LedGiBarShG");
+        Texture barB = Shader.GetGlobalTexture("_LedGiBarShB");
+        bool bars = Shader.GetGlobalVector("_LedGiBarParams").x > 0.5f && barR != null && barG != null && barB != null;
+
+        c.SetComputeVectorParam(compute, "_FogSize", new Vector4(size.x, size.y, size.z, 0f));
+        c.SetComputeVectorParam(compute, "_FogCamPos", t.position);
+        c.SetComputeVectorParam(compute, "_FogRayBL", rayBL);
+        c.SetComputeVectorParam(compute, "_FogRayTL", rayTL);
+        c.SetComputeVectorParam(compute, "_FogRayTR", rayTR);
+        c.SetComputeVectorParam(compute, "_FogRayBR", rayBR);
+        c.SetComputeVectorParam(compute, "_FogRange", new Vector4(start, end - start, FroxelExponent, fogDensity));
+        c.SetComputeVectorParam(compute, "_FogVolMin", volumeMin);
+        c.SetComputeVectorParam(compute, "_FogVolInvSize", new Vector4(1f / volumeSize.x, 1f / volumeSize.y, 1f / volumeSize.z, 0f));
+        c.SetComputeVectorParam(compute, "_FogAtlas", new Vector4(PanelSlots, volumeResolution.x, shadowFlipY ? 1f : 0f, bars ? 1f : 0f));
+        for (int i = 0; i < MaxPanels; i++)
+        {
+            bool used = i < panels.Count;
+            Vector3 axisX = used ? panels[i].axisX : Vector3.right, axisY = used ? panels[i].axisY : Vector3.up;
+            Vector3 dirX = axisX.normalized, dirY = axisY.normalized;
+            fogPanelOrigins[i] = used ? panels[i].origin : Vector3.zero;
+            fogPanelAxesX[i] = new Vector4(dirX.x, dirX.y, dirX.z, axisX.magnitude);
+            fogPanelAxesY[i] = new Vector4(dirY.x, dirY.y, dirY.z, axisY.magnitude);
+        }
+        c.SetComputeVectorParam(compute, "_FogShadow", new Vector4(shadowBias, shadowed ? 1f / 0.02f : 0f, fogAttenuatesLight ? Mathf.Max(fogDensity, 0f) : 0f, 0f));
+        c.SetComputeMatrixArrayParam(compute, "_FogShadowVP", shadowVP);
+        c.SetComputeVectorArrayParam(compute, "_FogPanelPlanes", panelPlanes);
+        c.SetComputeVectorArrayParam(compute, "_FogPanelOrigins", fogPanelOrigins);
+        c.SetComputeVectorArrayParam(compute, "_FogPanelAxesX", fogPanelAxesX);
+        c.SetComputeVectorArrayParam(compute, "_FogPanelAxesY", fogPanelAxesY);
+        c.SetComputeVectorParam(compute, "_FogLights", new Vector4(fogRegularLights ? CollectFogLights(spotBeams) : 0, Mathf.Max(fogRegularLightIntensity, 0f), 0f, 0f));
+        c.SetComputeVectorArrayParam(compute, "_FogLightPositions", fogLightPositions);
+        c.SetComputeVectorArrayParam(compute, "_FogLightColors", fogLightColors);
+        c.SetComputeVectorArrayParam(compute, "_FogLightDirections", fogLightDirections);
+        c.SetComputeVectorParam(compute, "_FogBarVolMin", bars ? Shader.GetGlobalVector("_LedGiBarVolMin") : Vector4.zero);
+        c.SetComputeVectorParam(compute, "_FogBarVolInvSize", bars ? Shader.GetGlobalVector("_LedGiBarVolInvSize") : Vector4.one);
+        c.SetComputeTextureParam(compute, kFogInject, "_FogShadowMaps", shadowMaps);
+        c.SetComputeTextureParam(compute, kFogInject, "_AtlasR", shR);
+        c.SetComputeTextureParam(compute, kFogInject, "_AtlasG", shG);
+        c.SetComputeTextureParam(compute, kFogInject, "_AtlasB", shB);
+        c.SetComputeTextureParam(compute, kFogInject, "_BarR", bars ? barR : shR);
+        c.SetComputeTextureParam(compute, kFogInject, "_BarG", bars ? barG : shG);
+        c.SetComputeTextureParam(compute, kFogInject, "_BarB", bars ? barB : shB);
+        c.SetComputeTextureParam(compute, kFogInject, "_FogDst", froxelScatter);
+        c.DispatchCompute(compute, kFogInject, Groups(size.x, 4), Groups(size.y, 4), Groups(size.z, 4));
+        c.SetComputeTextureParam(compute, kFogIntegrate, "_FogSrc", froxelScatter);
+        c.SetComputeTextureParam(compute, kFogIntegrate, "_FogDst", froxelIntegrated);
+        c.DispatchCompute(compute, kFogIntegrate, Groups(size.x, 8), Groups(size.y, 8), 1);
+        return true;
+    }
+
+    /// <summary>
+    /// Fills the fog light arrays with the point and spot lights that reach the volume and returns how many there are.
+    /// spotBeams: the spot lights go to the beam arrays (beams) instead.
+    /// </summary>
+    private int CollectFogLights(bool spotBeams)
+    {
+        // Looking the lights up allocates, so it is not done every frame; a light that appears is picked up within half a second.
+        float now = Time.realtimeSinceStartup;
+        if (now - sceneLightsTime > 0.5f || now < sceneLightsTime)
+        {
+            sceneLights = FindObjectsByType<Light>(FindObjectsSortMode.None);
+            sceneLightsTime = now;
+        }
+
+        var volume = new Bounds(volumeMin + volumeSize * 0.5f, volumeSize);
+        bool linear = QualitySettings.activeColorSpace == ColorSpace.Linear;
+        int count = 0;
+        foreach (Light light in sceneLights)
+        {
+            if (light == null || !light.isActiveAndEnabled || light.intensity <= 0f || light.range <= 0f)
+                continue;
+            if (light.type != LightType.Point && light.type != LightType.Spot)
+                continue;
+            Transform lt = light.transform;
+            Vector3 position = lt.position;
+            if (volume.SqrDistance(position) >= light.range * light.range)
+                continue; // does not reach the volume
+
+            Color color = (linear ? light.color.linear : light.color) * light.intensity;
+            if (light.useColorTemperature)
+                color *= Mathf.CorrelatedColorTemperatureToRGB(light.colorTemperature);
+            // cone falloff of a spot light, as URP computes it: saturate(cos x scale + offset)^2
+            float scale = 0f, offset = 1f;
+            if (light.type == LightType.Spot)
+            {
+                float cosOuter = Mathf.Cos(Mathf.Deg2Rad * light.spotAngle * 0.5f);
+                float cosInner = Mathf.Cos(Mathf.Deg2Rad * Mathf.Min(light.innerSpotAngle, light.spotAngle) * 0.5f);
+                scale = 1f / Mathf.Max(cosInner - cosOuter, 0.001f);
+                offset = -cosOuter * scale;
+            }
+            Vector3 forward = lt.forward;
+            var positionRange = new Vector4(position.x, position.y, position.z, 1f / (light.range * light.range));
+            var colorOffset = new Vector4(color.r, color.g, color.b, offset);
+            var directionScale = new Vector4(forward.x, forward.y, forward.z, scale);
+            if (spotBeams && light.type == LightType.Spot)
+            {
+                if (beams.count >= MaxFogLights)
+                    continue;
+                Vector3 right = lt.right;
+                beams.lights[beams.count] = light;
+                beams.positions[beams.count] = positionRange;
+                beams.colors[beams.count] = colorOffset;
+                beams.directions[beams.count] = directionScale;
+                beams.rights[beams.count] = new Vector4(right.x, right.y, right.z, Mathf.Tan(Mathf.Deg2Rad * light.spotAngle * 0.5f));
+                beams.count++;
+            }
+            else
+            {
+                if (count >= MaxFogLights)
+                    continue;
+                fogLightPositions[count] = positionRange;
+                fogLightColors[count] = colorOffset;
+                fogLightDirections[count] = directionScale;
+                count++;
+            }
+        }
+        return count;
+    }
+
+    /// <summary>
+    /// Orders the beams so that lights with the same cookie follow each other (one draw call per cookie) and makes sure
+    /// each cookie has its table.
+    /// </summary>
+    private void GroupBeams()
+    {
+        beams.groups.Clear();
+        int count = beams.count;
+        for (int i = 0; i < count; i++)
+        {
+            Texture cookie = fogBeamCookies ? beams.lights[i].cookie : null;
+            beamCookies[i] = cookie != null && cookie.dimension == TextureDimension.Tex2D ? cookie : null;
+        }
+        int placed = 0;
+        while (placed < count)
+        {
+            Texture cookie = beamCookies[placed];
+            var group = new LedGiSampleBeams.Group { first = placed };
+            for (int i = placed; i < count; i++)
+            {
+                if (!ReferenceEquals(beamCookies[i], cookie))
+                    continue;
+                SwapBeams(i, placed);
+                placed++;
+            }
+            group.count = placed - group.first;
+            if (cookie != null)
+            {
+                group.table = BeamTable(cookie);
+                group.cookie = group.table != null ? cookie : null;
+                group.mask = CookieMask(cookie);
+            }
+            beams.groups.Add(group);
+        }
+        for (int i = 0; i < count; i++)
+            beamCookies[i] = null;
+    }
+
+    private void SwapBeams(int a, int b)
+    {
+        if (a == b)
+            return;
+        (beams.lights[a], beams.lights[b]) = (beams.lights[b], beams.lights[a]);
+        (beams.positions[a], beams.positions[b]) = (beams.positions[b], beams.positions[a]);
+        (beams.colors[a], beams.colors[b]) = (beams.colors[b], beams.colors[a]);
+        (beams.directions[a], beams.directions[b]) = (beams.directions[b], beams.directions[a]);
+        (beams.rights[a], beams.rights[b]) = (beams.rights[b], beams.rights[a]);
+        (beamCookies[a], beamCookies[b]) = (beamCookies[b], beamCookies[a]);
+    }
+
+    /// <summary>
+    /// The table of a cookie image: the cookie added up along every line of the image (see BeamLineTable in
+    /// LedGiSample.compute). Built the first time the image is seen; it does not depend on the light or the camera.
+    /// Returns null when there are already too many tables (the cookie is then left out of the fog).
+    /// </summary>
+    private RenderTexture BeamTable(Texture cookie)
+    {
+        if (beamTables.TryGetValue(cookie, out RenderTexture table) && table != null)
+            return table;
+        if (beamTables.Count >= MaxBeamTables)
+        {
+            // drop the tables of cookies that no longer exist
+            deadCookies.Clear();
+            foreach (KeyValuePair<Texture, RenderTexture> pair in beamTables)
+                if (pair.Key == null)
+                    deadCookies.Add(pair.Key);
+            foreach (Texture dead in deadCookies)
+            {
+                RenderTexture old = beamTables[dead];
+                Destroy(ref old);
+                beamTables.Remove(dead);
+            }
+            if (beamTables.Count >= MaxBeamTables)
+                return null;
+        }
+        table = new RenderTexture(BeamTablePlaces, BeamTableOffsets, 0, GraphicsFormat.R16_UNorm)
+        {
+            dimension = TextureDimension.Tex3D, volumeDepth = BeamTableDirections, enableRandomWrite = true,
+            filterMode = FilterMode.Bilinear, wrapMode = TextureWrapMode.Clamp, hideFlags = HideFlags.HideAndDontSave,
+            name = "LedGiSample Beam Table",
+        };
+        table.Create();
+        compute.SetTexture(kBeamLineTable, "_BeamCookie", cookie);
+        compute.SetTexture(kBeamLineTable, "_BeamTable", table);
+        compute.SetVector("_BeamTableSize", new Vector4(BeamTablePlaces, BeamTableOffsets, BeamTableDirections, 8f));
+        compute.SetVector("_BeamCookieMask", CookieMask(cookie));
+        compute.Dispatch(kBeamLineTable, Groups(BeamTableOffsets, 8), Groups(BeamTableDirections, 8), 1);
+        beamTables[cookie] = table;
+        return table;
+    }
+
+    /// <summary>Channels of a cookie that make up its brightness (the fog treats a cookie as a grayscale image).</summary>
+    private static Vector4 CookieMask(Texture cookie)
+    {
+        GraphicsFormat format = cookie.graphicsFormat;
+        if (GraphicsFormatUtility.IsAlphaOnlyFormat(format))
+            return new Vector4(0f, 0f, 0f, 1f);
+        if (GraphicsFormatUtility.GetComponentCount(format) == 1)
+            return new Vector4(1f, 0f, 0f, 0f);
+        return new Vector4(1f / 3f, 1f / 3f, 1f / 3f, 0f);
+    }
+
+    private static RenderTexture MakeFroxels(Vector3Int size)
+    {
+        var rt = new RenderTexture(size.x, size.y, 0, RenderTextureFormat.ARGBHalf, RenderTextureReadWrite.Linear)
+        {
+            dimension = TextureDimension.Tex3D, volumeDepth = size.z, enableRandomWrite = true,
+            filterMode = FilterMode.Bilinear, wrapMode = TextureWrapMode.Clamp, hideFlags = HideFlags.HideAndDontSave,
+        };
+        rt.Create();
+        return rt;
     }
 
     /// <summary>
@@ -689,20 +1024,20 @@ public sealed class LedGiSampleStage : MonoBehaviour
         c.SetGlobalVector("_LedGiFogRayTR", t.TransformVector(frustumCorners[2]));
         c.SetGlobalVector("_LedGiFogRayBR", t.TransformVector(frustumCorners[3]));
         c.SetGlobalVector("_LedGiFogCamPos", t.position);
-        c.SetGlobalVector("_LedGiFogParams", new Vector4(fogDensity, fogMaxDistance, fogSteps, flipY ? 1f : 0f));
+        c.SetGlobalVector("_LedGiFogParams", new Vector4(fogDensity, fogMaxDistance, 0f, flipY ? 1f : 0f));
         c.SetGlobalTexture("_LedGiFogDepth", maskDepth);
         c.SetRenderTarget(maskA);
-        // pass 3: visible fraction of each panel (mode 7). pass 4: ratio of shadowed to unshadowed light (mode 8)
+        // Mask: visible fraction of each panel (mode 7). Ratio: ratio of shadowed to unshadowed light (mode 8)
         c.SetGlobalVector("_LedGiMaskDepthSize", new Vector4(maskDepth.width, maskDepth.height, 1f / maskDepth.width, 1f / maskDepth.height));
-        c.DrawProcedural(Matrix4x4.identity, fogMaterial, debugMode == 8 ? 4 : 3, MeshTopology.Triangles, 3, 1);
+        c.DrawProcedural(Matrix4x4.identity, fogMaterial, debugMode == 8 ? RatioPass : MaskPass, MeshTopology.Triangles, 3, 1);
         c.SetGlobalTexture("_LedGiFogSource", maskA);
         c.SetGlobalVector("_LedGiFogTexel", new Vector4(1f / maskA.width, 0f, 0f, 0f));
         c.SetRenderTarget(maskB);
-        c.DrawProcedural(Matrix4x4.identity, fogMaterial, 1, MeshTopology.Triangles, 3, 1);
+        c.DrawProcedural(Matrix4x4.identity, fogMaterial, BlurPass, MeshTopology.Triangles, 3, 1);
         c.SetGlobalTexture("_LedGiFogSource", maskB);
         c.SetGlobalVector("_LedGiFogTexel", new Vector4(0f, 1f / maskA.height, 0f, 0f));
         c.SetRenderTarget(maskA);
-        c.DrawProcedural(Matrix4x4.identity, fogMaterial, 1, MeshTopology.Triangles, 3, 1);
+        c.DrawProcedural(Matrix4x4.identity, fogMaterial, BlurPass, MeshTopology.Triangles, 3, 1);
         c.SetGlobalTexture("_LedGiShadowMask", maskA);
         c.SetGlobalVector("_LedGiShadowMaskSize", new Vector4(maskA.width, maskA.height, 1f / maskA.width, 1f / maskA.height));
     }
@@ -753,6 +1088,9 @@ public sealed class LedGiSampleStage : MonoBehaviour
         kTileAverage = compute.FindKernel("TileAverage");
         kVolumeUpdate = compute.FindKernel("VolumeUpdate");
         kVolumeMerge = compute.FindKernel("VolumeMerge");
+        kFogInject = compute.FindKernel("FogInject");
+        kFogIntegrate = compute.FindKernel("FogIntegrate");
+        kBeamLineTable = compute.FindKernel("BeamLineTable");
 
         for (int i = 0; i < panels.Count; i++)
         {
@@ -805,11 +1143,17 @@ public sealed class LedGiSampleStage : MonoBehaviour
         Destroy(ref mergedB);
         Destroy(ref shadowMaps);
         Destroy(ref fogDepth);
-        Destroy(ref fogA);
-        Destroy(ref fogB);
+        Destroy(ref froxelScatter);
+        Destroy(ref froxelIntegrated);
         Destroy(ref maskDepth);
         Destroy(ref maskA);
         Destroy(ref maskB);
+        foreach (KeyValuePair<Texture, RenderTexture> pair in beamTables)
+        {
+            RenderTexture table = pair.Value;
+            Destroy(ref table);
+        }
+        beamTables.Clear();
         PurgeCameraTargets(true);
         if (cmd != null)
         {
