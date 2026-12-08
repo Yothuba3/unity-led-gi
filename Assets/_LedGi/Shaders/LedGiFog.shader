@@ -55,7 +55,7 @@ Shader "Hidden/LedGi/Fog"
             float3 p = _LedGiFogCamPos.xyz + ray * sceneDistance;
             float angle = LedGiNoise(i.positionCS.xy) * 6.2831853;
             float4 vis = 1.0;
-            int panels = min((int)_LedGiAtlasParams.x, 3);
+            int panels = min((int)_LedGiPanelClip.y, 3);
             for (int k = 0; k < panels; k++)
                 vis[k] = LedGiPanelShadow(k, p, float3(0.0, 0.0, 0.0), angle + k * 2.1);
             vis.a = sceneDistance;
@@ -109,18 +109,32 @@ Shader "Hidden/LedGi/Fog"
             float angle = LedGiNoise(i.positionCS.xy) * 6.2831853;
             float3 lit = 0.0;
             float3 total = 0.0;
-            int panels = min((int)_LedGiAtlasParams.x, LEDGI_MAX_PANELS);
+            int panels = LedGiSlotCount();
             for (int k = 0; k < panels; k++)
             {
                 float3 a = LedGiAtlasUVW(uvw, k);
                 float3 e = MaskLight(SAMPLE_TEXTURE3D_LOD(_LedGiShR, ledgi_linear_clamp_sampler, a, 0),
                                      SAMPLE_TEXTURE3D_LOD(_LedGiShG, ledgi_linear_clamp_sampler, a, 0),
                                      SAMPLE_TEXTURE3D_LOD(_LedGiShB, ledgi_linear_clamp_sampler, a, 0), n);
+                float3 eLit = e;
                 float vis = LedGiPanelFront(k, p);
                 [branch]
-                if (vis > 0.0)
+                if (k >= (int)_LedGiPanelClip.y)
+                {
+                    // The shared slot. The merged volume holds its first volume; behind one of its panels the light
+                    // that should arrive is what its second volume says, so the ratio takes the surface there.
+                    [branch]
+                    if (LedGiFlatBehind(p))
+                    {
+                        float3 b = LedGiSlotUVW(p, n, uvw, k);
+                        eLit = MaskLight(SAMPLE_TEXTURE3D_LOD(_LedGiShR, ledgi_linear_clamp_sampler, b, 0),
+                                         SAMPLE_TEXTURE3D_LOD(_LedGiShG, ledgi_linear_clamp_sampler, b, 0),
+                                         SAMPLE_TEXTURE3D_LOD(_LedGiShB, ledgi_linear_clamp_sampler, b, 0), n);
+                    }
+                }
+                else if (vis > 0.0)
                     vis *= LedGiPanelShadow(k, p, float3(0.0, 0.0, 0.0), angle + k * 2.1);
-                lit += e * vis;
+                lit += eLit * vis;
                 total += e;
             }
             [branch]

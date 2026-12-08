@@ -31,7 +31,7 @@ public sealed class LedGiStage : MonoBehaviour
         public Renderer renderer;
         [Tooltip("Brightness of this panel's image (0 to 1, for checking one panel at a time).")]
         [HideInInspector, Range(0f, 1f)] public float brightness = 1f;
-        [Tooltip("Objects block this panel's light (on surfaces and in the fog). Costs one volume and one shadow map. Off: no shadow map, and the panel shares one volume with every other panel without shadows, so it adds no cost per frame beyond its tiles. Its light is still cut off behind it.")]
+        [Tooltip("Objects block this panel's light (on surfaces and in the fog). Costs one volume and one shadow map. Off: no shadow map, and the panel shares its volumes (two in all) with every other panel without shadows, so it adds no cost per frame beyond its tiles. Its light is still cut off behind it.")]
         [HideInInspector] public bool castShadows = true;
     }
 
@@ -193,10 +193,10 @@ public sealed class LedGiStage : MonoBehaviour
     private float sceneLightsTime = float.MinValue;
     public const int MaxPanels = 16; // LEDGI_MAX_PANELS in LedGiLighting.hlsl, FOG_MAX_PANELS in LedGi.compute
     // Volume slots. Each panel that casts shadows has a slot of its own (a volume and a shadow map). Every other panel
-    // is summed into the one slot after them, without a shadow map. slotOrder lists the panels slot by slot (the entries).
-    // The light of a shared panel is cut off behind it in two steps, since one volume cannot hold a cut per panel:
-    // the volume update leaves the panel out of every voxel behind it except one layer right behind its rectangle, and
-    // the receivers darken the shared volume in the thin band behind the rectangle where voxel interpolation still leaks.
+    // is summed into the shared slot after them, without a shadow map. slotOrder lists the panels slot by slot (the entries).
+    // The shared slot has two volumes, so that the light of its panels can still be cut off behind each of them:
+    // one with every panel on both sides (read in front of all of them), one with each panel left out of the voxels
+    // behind it (read behind any of them). See LedGiFlatBehind in LedGiLighting.hlsl.
     private readonly int[] slotOrder = new int[MaxPanels];
     private readonly Vector4[] panelSlots = new Vector4[MaxPanels]; // x: slot of each panel
     private readonly Vector4[] slotRanges = new Vector4[MaxPanels]; // x: first entry of each slot, y: one past its last
@@ -207,11 +207,8 @@ public sealed class LedGiStage : MonoBehaviour
     private static readonly Vector4[] scratchSlots = new Vector4[MaxPanels];
     private static readonly Vector4[] scratchRanges = new Vector4[MaxPanels];
     private readonly Vector4[] updatePlanes = new Vector4[MaxPanels];  // per panel: plane (volume update)
-    private readonly Vector4[] updateOrigins = new Vector4[MaxPanels]; // per panel: corner at UV (0,0)
-    private readonly Vector4[] updateAxesX = new Vector4[MaxPanels];   // per panel. xyz: direction of the edge along U, w: its length
-    private readonly Vector4[] updateAxesY = new Vector4[MaxPanels];
     private readonly Vector4[] flatPlanes = new Vector4[MaxPanels];    // per shared panel: plane
-    private readonly Vector4[] flatOrigins = new Vector4[MaxPanels];   // xyz: corner at UV (0,0), w: depth of the band behind the panel (m)
+    private readonly Vector4[] flatOrigins = new Vector4[MaxPanels];   // xyz: corner at UV (0,0), w: how close to the plane the read position is moved (m)
     private readonly Vector4[] flatAxesX = new Vector4[MaxPanels];     // xyz: direction of the edge along U, w: its length
     private readonly Vector4[] flatAxesY = new Vector4[MaxPanels];
     private int flatCount;
@@ -244,7 +241,7 @@ public sealed class LedGiStage : MonoBehaviour
     /// <summary>Number of panels that cast shadows (each has a volume and a shadow map of its own).</summary>
     public int ShadowSlots => shadowSlots;
 
-    /// <summary>Number of volumes the current panels need: one per panel that casts shadows, plus one shared by all the others.</summary>
+    /// <summary>Number of volumes the current panels need: one per panel that casts shadows, plus two shared by all the others.</summary>
     public int CountVolumeSlots()
     {
         return BuildSlots(scratchOrder, scratchSlots, scratchRanges, out _);
@@ -285,11 +282,15 @@ public sealed class LedGiStage : MonoBehaviour
             slotOf[i] = new Vector4(slots, 0f, 0f, 0f);
             order[entries++] = i;
         }
+        int volumes = slots;
         if (entries > firstShared)
+        {
             ranges[slots++] = new Vector4(firstShared, entries, 0f, 0f);
+            volumes = slots + 1; // the shared slot has two volumes
+        }
         for (int i = slots; i < MaxPanels; i++)
             ranges[i] = Vector4.zero;
-        return Mathf.Max(slots, 1);
+        return Mathf.Max(volumes, 1);
     }
 
     private void AssignSlots()
@@ -314,8 +315,6 @@ public sealed class LedGiStage : MonoBehaviour
         for (int i = 0; i < MaxPanels; i++)
         {
             updatePlanes[i] = Vector4.zero;
-            if (i < count)
-                panelSlots[i].y = 0f;
         }
         for (int i = 0; i < count; i++)
         {
@@ -326,13 +325,10 @@ public sealed class LedGiStage : MonoBehaviour
             float extent = CellExtent(n);
             var plane = new Vector4(n.x, n.y, n.z, -Vector3.Dot(n, p.origin));
             updatePlanes[i] = plane;
-            panelSlots[i].y = extent; // the volume update keeps the voxels up to this far behind the panel
             Vector3 dirX = p.axisX.normalized, dirY = p.axisY.normalized;
-            updateOrigins[i] = p.origin;
-            updateAxesX[i] = new Vector4(dirX.x, dirX.y, dirX.z, p.axisX.magnitude);
-            updateAxesY[i] = new Vector4(dirY.x, dirY.y, dirY.z, p.axisY.magnitude);
             flatPlanes[flatCount] = plane;
-            flatOrigins[flatCount] = new Vector4(p.origin.x, p.origin.y, p.origin.z, extent * 2f);
+            // one cell is enough for every voxel of a linear read to lie on one side of the plane
+            flatOrigins[flatCount] = new Vector4(p.origin.x, p.origin.y, p.origin.z, extent);
             flatAxesX[flatCount] = new Vector4(dirX.x, dirX.y, dirX.z, p.axisX.magnitude);
             flatAxesY[flatCount] = new Vector4(dirY.x, dirY.y, dirY.z, p.axisY.magnitude);
             flatCount++;
@@ -717,14 +713,13 @@ public sealed class LedGiStage : MonoBehaviour
             c.SetComputeIntParam(compute, "_TileCountY", tilesY);
             c.SetComputeIntParam(compute, "_WeightColumns", Mathf.Max(weightColumns, 1));
             c.SetComputeIntParam(compute, "_PanelAtlas", volumeSlots);
+            c.SetComputeIntParam(compute, "_SharedSlot", volumeSlots > shadowSlots ? shadowSlots : -1);
+            c.SetComputeIntParam(compute, "_MergeCount", Mathf.Min(volumeSlots, shadowSlots + 1));
             c.SetComputeIntParam(compute, "_PanelCount", panels.Count);
             UpdateFlatPanels();
             c.SetComputeVectorArrayParam(compute, "_PanelSlots", panelSlots);
             c.SetComputeVectorArrayParam(compute, "_PanelPlanes", updatePlanes);
             c.SetComputeVectorParam(compute, "_UpdateVolMin", volumeMin);
-            c.SetComputeVectorArrayParam(compute, "_PanelOrigins", updateOrigins);
-            c.SetComputeVectorArrayParam(compute, "_PanelAxesX", updateAxesX);
-            c.SetComputeVectorArrayParam(compute, "_PanelAxesY", updateAxesY);
             c.SetComputeVectorParam(compute, "_UpdateVolCell", new Vector4(volumeSize.x / volumeResolution.x, volumeSize.y / volumeResolution.y, volumeSize.z / volumeResolution.z, flatMargin));
             c.SetComputeFloatParam(compute, "_LedIntensity", intensity);
             c.SetComputeTextureParam(compute, kVolumeUpdate, "_Weights", weights);

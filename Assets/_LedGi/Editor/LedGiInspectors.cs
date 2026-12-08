@@ -283,7 +283,7 @@ public sealed class LedGiStageEditor : Editor
         int tiles = stage.TileCount;
         Vector3Int res = stage.volumeResolution;
         int voxels = res.x * res.y * res.z;
-        // panels that cast shadows have a volume and a shadow map each; all the others share one volume
+        // panels that cast shadows have a volume and a shadow map each; all the others share two volumes
         int casters = 0;
         foreach (LedGiStage.Panel panel in stage.panels)
             casters += panel.castShadows ? 1 : 0;

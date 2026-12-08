@@ -37,17 +37,15 @@ int _VolSizeY;
 int _VolSizeZ;
 int _TileCountX;
 int _TileCountY;
-int _PanelAtlas;    // 0: all panels merged. 1 or more: number of volumes packed side by side (slots)
+int _PanelAtlas;    // 0: all panels merged. 1 or more: number of volumes packed side by side
+int _SharedSlot;    // with _PanelAtlas >= 1: the first of the two volumes shared by the panels that cast no shadows (-1: none)
+int _MergeCount;    // VolumeMerge: how many of the packed volumes are summed (the second shared volume is left out)
 int _PanelCount;    // number of panels (used with _PanelAtlas >= 1)
 #define FOG_MAX_PANELS 16 // LedGiStage.MaxPanels
-float4 _PanelSlots[FOG_MAX_PANELS];  // x: the slot each panel is summed into (several panels may share one)
-                                     // y: over 0 for a panel of the shared slot: how far behind the panel its light is kept (m)
+float4 _PanelSlots[FOG_MAX_PANELS];  // x: the volume each panel is summed into (several panels may share one)
 float4 _PanelPlanes[FOG_MAX_PANELS]; // per panel. xyz: normal of the emitting side, w: -dot(normal, point on the panel)
 float4 _UpdateVolMin;                // minimum corner of the volume
-float4 _UpdateVolCell;               // xyz: size of one voxel (m), w: the largest of the three
-float4 _PanelOrigins[FOG_MAX_PANELS]; // per panel. xyz: corner at UV (0,0)
-float4 _PanelAxesX[FOG_MAX_PANELS];   // xyz: direction of the edge along U, w: its length (m)
-float4 _PanelAxesY[FOG_MAX_PANELS];
+float4 _UpdateVolCell;               // xyz: size of one voxel (m)
 int _WeightColumns; // voxels per row of the weights texture (wrapped so the texture stays within the size limit)
 float _LedIntensity;
 
@@ -221,11 +219,20 @@ void VolumeUpdate(uint3 id : SV_DispatchThreadID)
         return;
 
     int slot = id.x / _VolSizeX;
+    // The shared slot has two volumes: the panels on both of their sides, and the panels on their front side only.
+    // Both are written from the threads of the first one, so the tiles are summed once.
+    int sharedSlot = _PanelAtlas > 0 ? _SharedSlot : -1;
+    if (sharedSlot >= 0 && slot == sharedSlot + 1)
+        return;
     int localX = id.x % _VolSizeX;
     int voxel = localX + id.y * _VolSizeX + id.z * _VolSizeX * _VolSizeY;
+    float3 center = _UpdateVolMin.xyz + (float3(localX, id.y, id.z) + 0.5) * _UpdateVolCell.xyz;
     float4 r = 0.0;
     float4 g = 0.0;
     float4 b = 0.0;
+    float4 frontR = 0.0;
+    float4 frontG = 0.0;
+    float4 frontB = 0.0;
     int count = _TileCountX * _TileCountY;
     // Without slots the tile strip is one "panel". With slots, each slot sums the panels assigned to it.
     int panelCount = _PanelAtlas > 0 ? min(_PanelCount, FOG_MAX_PANELS) : 1;
@@ -235,23 +242,9 @@ void VolumeUpdate(uint3 id : SV_DispatchThreadID)
     {
         if (_PanelAtlas > 0 && (int)_PanelSlots[panel].x != slot)
             continue;
-        // A panel of the shared slot gives nothing to the voxels behind it, except the first layer right behind its
-        // rectangle: that layer keeps the interpolation in front of the panel right. The receivers darken the band this
-        // leaves behind the panel (see LedGiFlatFront).
-        if (_PanelAtlas > 0 && _PanelSlots[panel].y > 0.0)
-        {
-            float3 center = _UpdateVolMin.xyz + (float3(localX, id.y, id.z) + 0.5) * _UpdateVolCell.xyz;
-            float d = dot(_PanelPlanes[panel].xyz, center) + _PanelPlanes[panel].w;
-            if (d < 0.0)
-            {
-                float3 rel = center - _PanelOrigins[panel].xyz;
-                float u = dot(rel, _PanelAxesX[panel].xyz);
-                float v = dot(rel, _PanelAxesY[panel].xyz);
-                float outside = max(max(-u, u - _PanelAxesX[panel].w), max(-v, v - _PanelAxesY[panel].w));
-                if (d < -_PanelSlots[panel].y || outside > _UpdateVolCell.w)
-                    continue;
-            }
-        }
+        float4 pr = 0.0;
+        float4 pg = 0.0;
+        float4 pb = 0.0;
         for (int n = 0; n < loopCount; n++)
         {
             int tileX = panel * panelTilesX + n % panelTilesX;
@@ -261,14 +254,30 @@ void VolumeUpdate(uint3 id : SV_DispatchThreadID)
             float3 c = _Tiles.Load(int3(tileX, tileY, 0)).rgb;
             // L1 approximation of a small light: irradiance / pi = L * (|F| / 4 + dot(F, n) / 2)
             float4 basis = float4(w.xyz * 0.5, w.w * 0.25);
-            r += c.r * basis;
-            g += c.g * basis;
-            b += c.b * basis;
+            pr += c.r * basis;
+            pg += c.g * basis;
+            pb += c.b * basis;
+        }
+        r += pr;
+        g += pg;
+        b += pb;
+        if (slot == sharedSlot && dot(_PanelPlanes[panel].xyz, center) + _PanelPlanes[panel].w >= 0.0)
+        {
+            frontR += pr;
+            frontG += pg;
+            frontB += pb;
         }
     }
     _ShR[id] = r * _LedIntensity;
     _ShG[id] = g * _LedIntensity;
     _ShB[id] = b * _LedIntensity;
+    if (slot == sharedSlot)
+    {
+        uint3 second = id + uint3(_VolSizeX, 0, 0);
+        _ShR[second] = frontR * _LedIntensity;
+        _ShG[second] = frontG * _LedIntensity;
+        _ShB[second] = frontB * _LedIntensity;
+    }
 }
 
 Texture3D<float4> _AtlasR; // per-panel volumes packed side by side
@@ -288,7 +297,7 @@ void VolumeMerge(uint3 id : SV_DispatchThreadID)
     float4 r = 0.0;
     float4 g = 0.0;
     float4 b = 0.0;
-    for (int p = 0; p < _PanelAtlas; p++)
+    for (int p = 0; p < _MergeCount; p++)
     {
         int4 at = int4(id.x + p * _VolSizeX, id.y, id.z, 0);
         r += _AtlasR.Load(at);
@@ -324,11 +333,11 @@ float4 _FogRayTR;
 float4 _FogRange;         // x: forward distance of the first slice (m), y: covered range (m), z: slice distribution exponent, w: density (1/m)
 float4 _FogVolMin;
 float4 _FogVolInvSize;
-float4 _FogAtlas;         // x: number of volumes (slots), y: voxels along x of one volume, z: flip the shadow maps, w: 1 while a bar volume is active
+float4 _FogAtlas;         // x: number of volumes packed side by side, y: voxels along x of one volume, z: flip the shadow maps, w: 1 while a bar volume is active
 float4 _FogShadow;        // x: depth bias (m), y: 1 / fade distance behind a panel (0 disables it), z: extinction of the light on its way from a panel (1/m, 0 disables it), w: number of slots with a shadow map
-// The first _FogShadow.w slots belong to one panel each (it casts shadows). The slot after them, if any, is shared by
-// every panel that casts no shadows. The shadow matrices and the planes are per slot; the origins and the axes are
-// per panel, slot by slot (_FogSize.w entries in all), and _FogSlotRanges gives the entries of each slot.
+// The first _FogShadow.w slots belong to one panel each (it casts shadows). After them, if any panel casts no shadows,
+// come the two volumes those panels share (read as one slot). The shadow matrices and the planes are per slot; the
+// origins and the axes are per panel, slot by slot (_FogSize.w entries in all), and _FogSlotRanges gives the entries of each slot.
 float4 _FogSlotRanges[FOG_MAX_PANELS];   // x: first entry of the slot, y: one past its last
 float4x4 _FogShadowVP[FOG_MAX_PANELS];
 float4 _FogPanelPlanes[FOG_MAX_PANELS];
@@ -370,36 +379,51 @@ float4 _FogFlatOrigins[FOG_MAX_PANELS];
 float4 _FogFlatAxesX[FOG_MAX_PANELS];
 float4 _FogFlatAxesY[FOG_MAX_PANELS];
 
-// Panels that cast no shadows share one volume, so their light cannot be cut by one plane. The volume update already
-// leaves each of them out of the voxels further behind it than one cell. What is left is the band right behind the
-// panel where voxel interpolation still reads the front-side light: the shared volume is darkened there.
-// Returns 1 outside every band, 0 inside one.
-float FogFlatFront(float3 positionWS)
+// Panels that cast no shadows share volumes, so their light cannot be cut off behind each of them by a plane.
+// Two shared volumes are kept instead. The first holds every such panel on both of its sides (the bake mirrors the
+// light behind a panel), which is right wherever the point is in front of all of them. The second leaves each panel out
+// of the voxels behind it, and is used wherever the point is behind one of them. Next to a panel the second volume
+// changes within one cell, so there the read position is moved away from the panel's plane until every voxel it
+// touches lies on the point's own side: the cut is then exactly at the panel, and the other panels' light is kept.
+
+// True when the point is behind one of the panels that cast no shadows.
+bool FogFlatBehind(float3 positionWS)
 {
-    float keep = 1.0;
+    int count = min((int)_FogFlatParams.x, FOG_MAX_PANELS);
+    for (int i = 0; i < count; i++)
+    {
+        if (dot(_FogFlatPlanes[i].xyz, positionWS) + _FogFlatPlanes[i].w < 0.0)
+            return true;
+    }
+    return false;
+}
+
+// How far to move the read position for the second shared volume (world space).
+float3 FogFlatOffset(float3 positionWS)
+{
+    float3 offset = 0.0;
     int count = min((int)_FogFlatParams.x, FOG_MAX_PANELS);
     for (int i = 0; i < count; i++)
     {
         float d = dot(_FogFlatPlanes[i].xyz, positionWS) + _FogFlatPlanes[i].w;
         float depth = _FogFlatOrigins[i].w;
-        if (d >= 0.0 || d <= -1.25 * depth)
+        if (abs(d) >= depth)
             continue;
         float3 r = positionWS - _FogFlatOrigins[i].xyz;
         float u = dot(r, _FogFlatAxesX[i].xyz);
         float v = dot(r, _FogFlatAxesY[i].xyz);
         float outside = max(max(-u, u - _FogFlatAxesX[i].w), max(-v, v - _FogFlatAxesY[i].w));
+        // the whole rectangle and one cell around it, fading out over the next cell
         float inside = saturate(2.0 - outside / max(_FogFlatParams.y, 1e-4));
-        // sharp at the panel (the same 2 cm as a panel with its own volume), fading out at the far side of the band
-        float behind = saturate(-d * _FogShadow.y) * saturate((d + 1.25 * depth) / (0.25 * depth));
-        keep *= 1.0 - inside * behind;
+        offset += _FogFlatPlanes[i].xyz * ((d < 0.0 ? -1.0 : 1.0) * (depth - abs(d)) * inside);
     }
-    return keep;
+    return offset;
 }
 
 float FogPanelVisibility(int panel, float3 positionWS)
 {
     if (panel >= (int)_FogShadow.w)
-        return FogFlatFront(positionWS); // the shared slot: no shadow map
+        return 1.0; // the shared slot: no shadow map, and no single plane
     float front = 1.0;
     if (_FogShadow.y > 0.0)
         front = saturate((dot(_FogPanelPlanes[panel].xyz, positionWS) + _FogPanelPlanes[panel].w) * _FogShadow.y + 1.0);
@@ -464,7 +488,8 @@ void FogInject(uint3 id : SV_DispatchThreadID)
         if (any(uvw < 0.0) || any(uvw > 1.0))
             continue; // the fog exists inside the volume only
         inside += 1.0;
-        int panels = (int)_FogAtlas.x;
+        int shadowSlots = (int)_FogShadow.w;
+        int panels = min(shadowSlots + (_FogFlatParams.x > 0.5 ? 1 : 0), FOG_MAX_PANELS);
         for (int k = 0; k < panels; k++)
         {
             float vis = FogPanelVisibility(k, p);
@@ -478,7 +503,15 @@ void FogInject(uint3 id : SV_DispatchThreadID)
                 distance = min(distance, FogPanelDistance(j, p));
             vis *= exp(-_FogShadow.z * distance);
             float nx = _FogAtlas.y;
-            float3 a = float3((clamp(uvw.x, 0.5 / nx, 1.0 - 0.5 / nx) + k) / _FogAtlas.x, uvw.y, uvw.z);
+            float3 q = uvw;
+            int place = k;
+            if (k >= shadowSlots && FogFlatBehind(p))
+            {
+                // the shared slot behind one of its panels: its second volume, read on the point's side of the panel
+                q = saturate((p + FogFlatOffset(p) - _FogVolMin.xyz) * _FogVolInvSize.xyz);
+                place = k + 1;
+            }
+            float3 a = float3((clamp(q.x, 0.5 / nx, 1.0 - 0.5 / nx) + place) / _FogAtlas.x, q.y, q.z);
             // isotropic scattering, so only the mean radiance over all directions (the constant term) is used
             light += vis * float3(_AtlasR.SampleLevel(sampler_linear_clamp, a, 0).w,
                                   _AtlasG.SampleLevel(sampler_linear_clamp, a, 0).w,
