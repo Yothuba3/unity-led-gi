@@ -86,6 +86,8 @@ With the merged volume this is three texture reads whatever the image resolution
 
 Baked occlusion would freeze the set, so the stage scenes bake no occlusion at all. Instead, each panel keeps its own volume and its own shadow map, rendered from the center of the panel with a wide field of view (150 degrees by default). The receiver multiplies each panel's light by that panel's visibility.
 
+Shadows are a per-panel choice (**Shadows > Panels That Cast Shadows**). A panel that casts shadows costs one volume and one shadow map. Every panel that does not is summed into one shared volume and needs no shadow map, so it adds nothing per frame beyond its tiles; with no shadow-casting panel at all the stage is a single volume with no shadow pass. A stage holds up to 16 panels. The light of a panel without shadows is not cut off behind the panel.
+
 A panel is a large area light, but the shadow map only sees the scene from one point. The soft shadow is therefore an approximation: the shadow is filtered with a blocker search followed by a variable-width filter (PCSS style), which makes it sharp where the occluder touches the receiver and wider with distance. **Light Size** sets how wide the penumbra gets.
 
 | Per-panel volumes, no shadows | Per-panel volumes + shadow maps |
@@ -122,9 +124,9 @@ The header shows what the current settings cost: tile count, voxel count, size o
 
 Select the `LedGiStage` object. The inspector has a tooltip on every field.
 
-- **Test Pattern**: the image shown on the panels.
-- **Lighting > Receiver Mode**: how surfaces evaluate the LED light (merged volume, per-panel volumes with shadow maps, without shadows, or with the screen-space shadow mask). The fog is not affected by this setting.
-- **Shadows**: per-panel volumes and shadow maps, and the screen-space mask.
+- **Pattern**: the image shown on the panels, and the brightness of each panel.
+- **Lighting > Receiver Mode**: how surfaces evaluate the LED light (per-panel volumes with the screen-space shadow mask, or one merged volume with the screen-space shadow ratio). The fog is not affected by this setting.
+- **Shadows**: which panels cast shadows, the shadow maps and the screen-space mask.
 - **Fog**: turn on **Enabled** and it is added to every camera. The fog exists inside the irradiance volume only.
 - **Setup (baked layout)**: volume bounds and resolution, tile counts, panels.
 - **Gizmos**: volume bounds, voxels, tiles and shadow frustums in the Scene view.

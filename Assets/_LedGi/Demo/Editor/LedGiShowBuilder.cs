@@ -135,7 +135,6 @@ public static partial class LedGiBuilder
         stage.tilesX = 12;
         stage.tilesY = 7;
         stage.weightColumns = 16;
-        stage.shadowed = true;
         stage.debugMode = 8; // merged volume x shadow ratio: every panel is shadowed and the bars are included
         stage.patternMode = 6;   // show reel
         stage.patternTime = 4.05f; // edit mode: the full image at the start of the wipe scene

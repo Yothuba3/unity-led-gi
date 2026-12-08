@@ -283,16 +283,22 @@ public sealed class LedGiStageEditor : Editor
         int tiles = stage.TileCount;
         Vector3Int res = stage.volumeResolution;
         int voxels = res.x * res.y * res.z;
+        // panels that cast shadows have a volume and a shadow map each; all the others share one volume
+        int casters = 0;
+        foreach (LedGiStage.Panel panel in stage.panels)
+            casters += panel.castShadows ? 1 : 0;
+        int volumes = casters + (casters < panelCount ? 1 : 0);
         string reason = stage.compute == null ? "No compute shader" : stage.weights == null ? "No weights" : panelCount == 0 ? "No panels"
-            : !stage.isActiveAndEnabled ? "Disabled" : !stage.WeightsMatch ? "Weights out of date" : "Not initialized";
+            : panelCount > LedGiStage.MaxPanels ? "Too many panels" : !stage.isActiveAndEnabled ? "Disabled" : !stage.WeightsMatch ? "Weights out of date" : "Not initialized";
         LedGiInspectorUI.Title("LED Panel GI", stage.Ready, reason);
 
         var stats = new List<string>
         {
             "<b>Panels</b>  " + panelCount + "   <b>Tiles</b>  " + tiles + " (" + stage.tilesX + " x " + stage.tilesY + " per panel)",
-            LedGiInspectorUI.VoxelStat(stage.volumeSize, res, "  x " + panelCount + " volumes"),
+            LedGiInspectorUI.VoxelStat(stage.volumeSize, res, "  x " + volumes + (volumes == 1 ? " volume" : " volumes")),
             LedGiInspectorUI.WeightStat(stage.weights, voxels, tiles),
-            "<b>Shadow maps</b>  " + panelCount + " x " + stage.shadowResolution + "²" + (stage.renderShadowMaps ? " (rendered every update)" : " (not updated)"),
+            casters == 0 ? "<b>Shadow maps</b>  none (no panel casts shadows)"
+                : "<b>Shadow maps</b>  " + casters + " x " + stage.shadowResolution + "²" + (stage.renderShadowMaps ? " (rendered every update)" : " (not updated)"),
         };
         LedGiInspectorUI.Stats(stats.ToArray());
 
@@ -300,7 +306,7 @@ public sealed class LedGiStageEditor : Editor
         if (problem != null && LedGiInspectorUI.Warning(problem, LedGiInspectorUI.RebakeLabel, LedGiInspectorUI.RebakeTip, !Application.isPlaying))
             rebake = 1;
         if (panelCount > LedGiStage.MaxPanels)
-            LedGiInspectorUI.Warning("At most " + LedGiStage.MaxPanels + " panels are supported. Panels " + LedGiStage.MaxPanels + " and up have no shadows, no fog and no brightness control.");
+            LedGiInspectorUI.Warning("At most " + LedGiStage.MaxPanels + " panels are supported, so the light is not updated. Remove panels in Setup.");
         for (int i = 0; i < panelCount; i++)
         {
             LedGiStage.Panel p = stage.panels[i];
@@ -317,24 +323,16 @@ public sealed class LedGiStageEditor : Editor
             LedGiInspectorUI.Popup(P("patternMode"), "Pattern", LedGiInspectorUI.PatternNames, LedGiInspectorUI.StagePatternValues);
             LedGiInspectorUI.Field(P("patternTime"), "Time");
             LedGiInspectorUI.Field(P("animate"), "Animate In Play Mode");
-            // panels 0 to 3 are kept in panelGain, panels 4 to 7 in panelGainHigh
-            for (int first = 0; first < Mathf.Min(panelCount, 8); first += 4)
-            {
-                SerializedProperty gain = P(first == 0 ? "panelGain" : "panelGainHigh");
-                Vector4 g = gain.vector4Value;
-                EditorGUI.BeginChangeCheck();
-                for (int i = first; i < Mathf.Min(panelCount, first + 4); i++)
-                    g[i - first] = EditorGUILayout.Slider(new GUIContent("Panel " + i + " Brightness", gain.tooltip), g[i - first], 0f, 1f);
-                if (EditorGUI.EndChangeCheck())
-                    gain.vector4Value = g;
-            }
+            SerializedProperty list = P("panels");
+            for (int i = 0; i < list.arraySize; i++)
+                LedGiInspectorUI.Field(list.GetArrayElementAtIndex(i).FindPropertyRelative("brightness"), "Panel " + i + " Brightness");
         }
 
         if (LedGiInspectorUI.Section("stage.lighting", "Lighting"))
         {
             LedGiInspectorUI.Popup(P("debugMode"), "Receiver Mode", ModeNames, ModeValues);
-            if (P("debugMode").intValue == 7 && panelCount > 3)
-                EditorGUILayout.HelpBox("In this mode only the first three panels cast shadows on surfaces. Use Merged Volume + Screen-Space Shadow Ratio to shadow every panel.", MessageType.Info);
+            if (P("debugMode").intValue == 7 && casters > 3)
+                EditorGUILayout.HelpBox("In this mode only the first three panels that cast shadows are shadowed on surfaces. Use Merged Volume + Screen-Space Shadow Ratio to shadow every panel.", MessageType.Info);
             LedGiInspectorUI.Field(P("intensity"));
             LedGiInspectorUI.Field(P("normalBias"));
             LedGiInspectorUI.Field(P("smoothVolume"));
@@ -342,8 +340,15 @@ public sealed class LedGiStageEditor : Editor
 
         if (LedGiInspectorUI.Section("stage.shadows", "Shadows"))
         {
-            LedGiInspectorUI.Group("Shadow Maps");
+            LedGiInspectorUI.Group("Panels That Cast Shadows");
             EditorGUI.BeginChangeCheck();
+            SerializedProperty list = P("panels");
+            for (int i = 0; i < list.arraySize; i++)
+                LedGiInspectorUI.Field(list.GetArrayElementAtIndex(i).FindPropertyRelative("castShadows"), "Panel " + i);
+            if (casters == 0)
+                EditorGUILayout.HelpBox("No panel casts shadows: one volume, no shadow maps and no shadow pass. The settings below have no effect.", MessageType.Info);
+
+            LedGiInspectorUI.Group("Shadow Maps");
             LedGiInspectorUI.Popup(P("shadowResolution"), "Resolution", ShadowSizeNames, ShadowSizes);
             rebuild |= EditorGUI.EndChangeCheck();
             LedGiInspectorUI.Field(P("renderShadowMaps"), "Update Every Frame");

@@ -44,7 +44,6 @@ public static partial class LedGiBuilder
         stage.volumeSize = new Vector3(20f, 6f, 15f);
         stage.volumeResolution = new Vector3Int(40, 12, 30);
         stage.weightColumns = 16;
-        stage.shadowed = true;
         stage.debugMode = 7;
         stage.patternMode = 4;
         stage.patternTime = 1.5f;

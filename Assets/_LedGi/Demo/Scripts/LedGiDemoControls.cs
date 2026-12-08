@@ -29,7 +29,7 @@ public sealed class LedGiDemoControls : MonoBehaviour
     private Camera[] cameras = new Camera[0];
     private int cameraIndex;
     private float yaw, pitch;
-    private Vector4 gain, gainHigh;
+    private float[] gain;
     private bool ledApplied = true, barsApplied = true;
     private bool looking;
 
@@ -61,8 +61,7 @@ public sealed class LedGiDemoControls : MonoBehaviour
         if (stage != null)
         {
             fog = stage.fog;
-            gain = stage.panelGain;
-            gainHigh = stage.panelGainHigh;
+            gain = stage.GetPanelGains(gain);
         }
         if (bars != null)
             ledBars = bars.isActiveAndEnabled;
@@ -103,18 +102,11 @@ public sealed class LedGiDemoControls : MonoBehaviour
             {
                 // The show sequence writes the brightness every frame before this runs; without it the values are kept here.
                 if (ledApplied)
-                {
-                    gain = stage.panelGain;
-                    gainHigh = stage.panelGainHigh;
-                }
-                stage.panelGain = Vector4.zero;
-                stage.panelGainHigh = Vector4.zero;
+                    gain = stage.GetPanelGains(gain);
+                stage.SetAllPanelGains(0f);
             }
             else if (!ledApplied)
-            {
-                stage.panelGain = gain;
-                stage.panelGainHigh = gainHigh;
-            }
+                stage.SetPanelGains(gain);
             ledApplied = led;
         }
         if (ledBars != barsApplied)

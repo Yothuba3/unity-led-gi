@@ -31,7 +31,6 @@ public static partial class LedGiBuilder
         stage.tilesX = 12;
         stage.tilesY = 7;
         stage.weightColumns = 16;
-        stage.shadowed = true;
         stage.debugMode = 7;
         stage.patternMode = 4;
         stage.patternTime = 1.5f;

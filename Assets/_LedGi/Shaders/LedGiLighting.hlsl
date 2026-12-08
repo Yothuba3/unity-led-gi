@@ -12,7 +12,7 @@
 #define LEDGI_MODE_OFF 3             // no LED light
 #define LEDGI_MODE_MASK 7            // per-panel volumes x screen-space shadow mask
 #define LEDGI_MODE_RATIO 8           // one merged volume x screen-space ratio of shadowed to unshadowed light
-#define LEDGI_MAX_PANELS 8           // maximum number of panels (LedGiStage.MaxPanels)
+#define LEDGI_MAX_PANELS 16          // maximum number of panels (LedGiStage.MaxPanels)
 
 TEXTURE3D(_LedGiShR);
 TEXTURE3D(_LedGiShG);
@@ -63,12 +63,13 @@ float4 _LedGiShadowParams;                    // x: light size (m), y: tan(half 
 float4 _LedGiShadowTaps;                      // x: blocker search samples, y: filter samples, z: panels darker than this skip the shadow test, w: pull-back of the shadow map's eye behind the panel (m)
 TEXTURE2D(_LedGiShadowMask);                  // rgb: visible fraction of panels 0..2 (screen space), a: forward distance of that pixel (m)
 float4 _LedGiShadowMaskSize;                  // xy: mask size in pixels, zw: 1 / size
-float4 _LedGiAtlasParams;                     // x: panel count, y: voxels along x of one panel, z: flip the shadow maps, w: 1 when the merged volume holds the bars
+float4 _LedGiAtlasParams;                     // x: number of volumes (slots), y: voxels along x of one volume, z: flip the shadow maps, w: 1 when the merged volume holds the bars
 TEXTURE3D(_LedGiMergedShR);                   // mode 8: every panel and the bars in one volume
 TEXTURE3D(_LedGiMergedShG);
 TEXTURE3D(_LedGiMergedShB);
 float4 _LedGiPanelPlaneArray[LEDGI_MAX_PANELS];   // xyz: normal of the emitting side, w: -dot(normal, point on the panel)
 float4 _LedGiPanelClip;                       // x: 1 / distance over which the light fades behind the panel (m). 0 disables it
+                                              // y: number of slots with a shadow map. The slot after them, if any, is shared by the panels that cast no shadows
 
 // Behind a panel, that panel gives no light.
 // Voxel interpolation alone leaks the front-side light one voxel behind the panel.
@@ -93,6 +94,8 @@ float2 LedGiDisk(int i, int count, float angle)
 // For the fog: a hard shadow with a single lookup
 float LedGiPanelShadowHard(int panel, float3 positionWS)
 {
+    if (panel >= (int)_LedGiPanelClip.y)
+        return 1.0; // the shared slot: no shadow map
     float4 clip = mul(_LedGiPanelShadowVP[panel], float4(positionWS, 1.0));
     if (clip.w <= 0.05)
         return 1.0;
@@ -108,6 +111,8 @@ float LedGiPanelShadowHard(int panel, float3 positionWS)
 // For surfaces: blur by a penumbra width derived from the blocker distance (area-light look, tight at contact)
 float LedGiPanelShadow(int panel, float3 positionWS, float3 N, float angle)
 {
+    if (panel >= (int)_LedGiPanelClip.y)
+        return 1.0; // the shared slot: no shadow map
     float4 clip = mul(_LedGiPanelShadowVP[panel], float4(positionWS + N * _LedGiShadowParams.w, 1.0));
     float zr = clip.w;
     // The map is drawn from pullBack meters behind the panel: distances in the map are measured from there, while

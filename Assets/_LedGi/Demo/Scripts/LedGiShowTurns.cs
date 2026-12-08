@@ -30,7 +30,7 @@ public sealed class LedGiShowTurns : MonoBehaviour
     [Tooltip("Brightness of the regular lights during the single-panel turns, relative to their own intensity.")]
     [Range(0f, 1f)] public float lightsDuringSolo = 0.15f;
 
-    private Vector4 startGain, startGainHigh;
+    private float[] startGain;
     private int startPattern;
     private float startPatternTime;
     private bool startAnimate;
@@ -46,8 +46,7 @@ public sealed class LedGiShowTurns : MonoBehaviour
     {
         if (stage == null)
             return;
-        startGain = stage.panelGain;
-        startGainHigh = stage.panelGainHigh;
+        startGain = stage.GetPanelGains(startGain);
         startPattern = stage.patternMode;
         startPatternTime = stage.patternTime;
         startAnimate = stage.animate;
@@ -65,8 +64,7 @@ public sealed class LedGiShowTurns : MonoBehaviour
     {
         if (!saved || stage == null)
             return;
-        stage.panelGain = startGain;
-        stage.panelGainHigh = startGainHigh;
+        stage.SetPanelGains(startGain);
         stage.patternMode = startPattern;
         stage.patternTime = startPatternTime;
         stage.animate = startAnimate;
