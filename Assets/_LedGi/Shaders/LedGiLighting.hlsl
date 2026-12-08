@@ -69,12 +69,57 @@ TEXTURE3D(_LedGiMergedShG);
 TEXTURE3D(_LedGiMergedShB);
 float4 _LedGiPanelPlaneArray[LEDGI_MAX_PANELS];   // xyz: normal of the emitting side, w: -dot(normal, point on the panel)
 float4 _LedGiPanelClip;                       // x: 1 / distance over which the light fades behind the panel (m). 0 disables it
-                                              // y: number of slots with a shadow map. The slots after them hold the panels that cast no shadows, one per plane
+                                              // y: number of slots with a shadow map. The slot after them, if any, is shared by the panels that cast no shadows
+
+float4 _LedGiFlatParams;                      // x: number of panels that cast no shadows, y: width of the soft edge around their rectangles (m)
+float4 _LedGiFlatPlanes[LEDGI_MAX_PANELS];    // xyz: normal of the emitting side, w: -dot(normal, point on the panel)
+float4 _LedGiFlatOrigins[LEDGI_MAX_PANELS];   // xyz: corner at UV (0,0), w: depth of the band behind the panel (m)
+float4 _LedGiFlatAxesX[LEDGI_MAX_PANELS];     // xyz: direction of the edge along U, w: its length (m)
+float4 _LedGiFlatAxesY[LEDGI_MAX_PANELS];
+
+// Panels that cast no shadows share one volume, so their light cannot be cut by one plane. The volume update already
+// leaves each of them out of the voxels behind it, except one layer right behind its rectangle. What is left is the band
+// behind the rectangle (two cells deep, one to two cells wider) where voxel interpolation still reads that layer: the
+// shared volume is darkened there. The light of the other shared panels is lost in that band too.
+// Returns 1 outside every band, 0 inside one.
+float LedGiFlatFront(float3 positionWS)
+{
+    float keep = 1.0;
+    int count = min((int)_LedGiFlatParams.x, LEDGI_MAX_PANELS);
+    // Outside the volume the read repeats the outermost voxels, which hold the layer kept behind a panel on that side.
+    float3 uvw = (positionWS - _LedGiVolMin.xyz) * _LedGiVolInvSize.xyz;
+    bool outsideVolume = any(uvw < 0.0) || any(uvw > 1.0);
+    for (int i = 0; i < count; i++)
+    {
+        float d = dot(_LedGiFlatPlanes[i].xyz, positionWS) + _LedGiFlatPlanes[i].w;
+        float depth = _LedGiFlatOrigins[i].w;
+        if (d >= 0.0)
+            continue;
+        if (outsideVolume)
+        {
+            keep *= 1.0 - saturate(-d * _LedGiPanelClip.x); // behind the panel all the way
+            continue;
+        }
+        if (d <= -1.25 * depth)
+            continue;
+        float3 r = positionWS - _LedGiFlatOrigins[i].xyz;
+        float u = dot(r, _LedGiFlatAxesX[i].xyz);
+        float v = dot(r, _LedGiFlatAxesY[i].xyz);
+        float outside = max(max(-u, u - _LedGiFlatAxesX[i].w), max(-v, v - _LedGiFlatAxesY[i].w));
+        float inside = saturate(2.0 - outside / max(_LedGiFlatParams.y, 1e-4));
+        // sharp at the panel (the same 2 cm as a panel with its own volume), fading out at the far side of the band
+        float behind = saturate(-d * _LedGiPanelClip.x) * saturate((d + 1.25 * depth) / (0.25 * depth));
+        keep *= 1.0 - inside * behind;
+    }
+    return keep;
+}
 
 // Behind a panel, that panel gives no light.
 // Voxel interpolation alone leaks the front-side light one voxel behind the panel.
 float LedGiPanelFront(int panel, float3 positionWS)
 {
+    if (panel >= (int)_LedGiPanelClip.y)
+        return LedGiFlatFront(positionWS); // the shared slot
     float d = dot(_LedGiPanelPlaneArray[panel].xyz, positionWS) + _LedGiPanelPlaneArray[panel].w;
     return _LedGiPanelClip.x > 0.0 ? saturate(d * _LedGiPanelClip.x + 1.0) : 1.0;
 }
@@ -95,7 +140,7 @@ float2 LedGiDisk(int i, int count, float angle)
 float LedGiPanelShadowHard(int panel, float3 positionWS)
 {
     if (panel >= (int)_LedGiPanelClip.y)
-        return 1.0; // a slot of panels that cast no shadows: no shadow map
+        return 1.0; // the shared slot: no shadow map
     float4 clip = mul(_LedGiPanelShadowVP[panel], float4(positionWS, 1.0));
     if (clip.w <= 0.05)
         return 1.0;
@@ -112,7 +157,7 @@ float LedGiPanelShadowHard(int panel, float3 positionWS)
 float LedGiPanelShadow(int panel, float3 positionWS, float3 N, float angle)
 {
     if (panel >= (int)_LedGiPanelClip.y)
-        return 1.0; // a slot of panels that cast no shadows: no shadow map
+        return 1.0; // the shared slot: no shadow map
     float4 clip = mul(_LedGiPanelShadowVP[panel], float4(positionWS + N * _LedGiShadowParams.w, 1.0));
     float zr = clip.w;
     // The map is drawn from pullBack meters behind the panel: distances in the map are measured from there, while
