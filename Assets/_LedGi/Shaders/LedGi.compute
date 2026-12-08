@@ -302,9 +302,10 @@ float4 _FogVolMin;
 float4 _FogVolInvSize;
 float4 _FogAtlas;         // x: number of volumes (slots), y: voxels along x of one volume, z: flip the shadow maps, w: 1 while a bar volume is active
 float4 _FogShadow;        // x: depth bias (m), y: 1 / fade distance behind a panel (0 disables it), z: extinction of the light on its way from a panel (1/m, 0 disables it), w: number of slots with a shadow map
-// The first _FogShadow.w slots belong to one panel each (it casts shadows). The slot after them, if any, is shared by
-// every panel that casts no shadows. The panel arrays are in that order: one entry per shadow slot, then the panels of
-// the shared slot, _FogSize.w entries in all.
+// The first _FogShadow.w slots belong to one panel each (it casts shadows). The slots after them hold the panels that
+// cast no shadows, one slot per plane. The shadow matrices and the planes are per slot; the origins and the axes are
+// per panel, slot by slot (_FogSize.w entries in all), and _FogSlotRanges gives the entries of each slot.
+float4 _FogSlotRanges[FOG_MAX_PANELS];   // x: first entry of the slot, y: one past its last
 float4x4 _FogShadowVP[FOG_MAX_PANELS];
 float4 _FogPanelPlanes[FOG_MAX_PANELS];
 float4 _FogPanelOrigins[FOG_MAX_PANELS]; // xyz: corner of the panel at UV (0,0)
@@ -347,7 +348,7 @@ float FogPanelVisibility(int panel, float3 positionWS)
     if (front <= 0.0)
         return 0.0;
     if (panel >= (int)_FogShadow.w)
-        return front; // the shared slot: no shadow map
+        return front; // a slot of panels that cast no shadows: no shadow map
     float4 clip = mul(_FogShadowVP[panel], float4(positionWS, 1.0));
     if (clip.w <= 0.05)
         return front;
@@ -414,13 +415,11 @@ void FogInject(uint3 id : SV_DispatchThreadID)
             if (vis <= 0.0)
                 continue;
             // The fog also dims the light on its way from the panel, so a far panel lights the fog less than a near one.
-            float distance = FogPanelDistance(k, p);
-            if (k >= (int)_FogShadow.w)
-            {
-                // the shared slot: the nearest of its panels stands for all of them
-                for (int j = k + 1; j < (int)_FogSize.w; j++)
-                    distance = min(distance, FogPanelDistance(j, p));
-            }
+            // a slot of several panels: the nearest of them stands for all
+            float distance = 1e9;
+            int last = min((int)_FogSlotRanges[k].y, FOG_MAX_PANELS);
+            for (int j = (int)_FogSlotRanges[k].x; j < last; j++)
+                distance = min(distance, FogPanelDistance(j, p));
             vis *= exp(-_FogShadow.z * distance);
             float nx = _FogAtlas.y;
             float3 a = float3((clamp(uvw.x, 0.5 / nx, 1.0 - 0.5 / nx) + k) / _FogAtlas.x, uvw.y, uvw.z);

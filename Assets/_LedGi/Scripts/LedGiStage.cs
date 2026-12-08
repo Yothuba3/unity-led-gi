@@ -31,7 +31,7 @@ public sealed class LedGiStage : MonoBehaviour
         public Renderer renderer;
         [Tooltip("Brightness of this panel's image (0 to 1, for checking one panel at a time).")]
         [HideInInspector, Range(0f, 1f)] public float brightness = 1f;
-        [Tooltip("Objects block this panel's light (on surfaces and in the fog). Costs one volume and one shadow map. Off: the panel shares one volume with every other panel that casts no shadows and needs no shadow map, so it adds no cost per frame beyond its tiles.")]
+        [Tooltip("Objects block this panel's light (on surfaces and in the fog). Costs one volume and one shadow map. Off: no shadow map, and the panel shares one volume with the other panels without shadows that lie in the same plane (its light is still cut off behind it).")]
         [HideInInspector] public bool castShadows = true;
     }
 
@@ -192,13 +192,18 @@ public sealed class LedGiStage : MonoBehaviour
     private Light[] sceneLights = Array.Empty<Light>();
     private float sceneLightsTime = float.MinValue;
     public const int MaxPanels = 16; // LEDGI_MAX_PANELS in LedGiLighting.hlsl, FOG_MAX_PANELS in LedGi.compute
-    // Volume slots. Each panel that casts shadows has a slot of its own (a volume and a shadow map); every other panel
-    // shares the one slot after them. slotOrder lists the panels in that order: the shadow casters first, then the rest.
+    // Volume slots. Each panel that casts shadows has a slot of its own (a volume and a shadow map). The other panels are
+    // grouped by the plane they lie in, one slot per plane and no shadow map: panels in one plane can share a volume
+    // and still have their light cut off behind them. slotOrder lists the panels slot by slot (the entries).
     private readonly int[] slotOrder = new int[MaxPanels];
     private readonly Vector4[] panelSlots = new Vector4[MaxPanels]; // x: slot of each panel
+    private readonly Vector4[] slotRanges = new Vector4[MaxPanels]; // x: first entry of each slot, y: one past its last
     private int shadowSlots;
     private int volumeSlots = 1;
     private int slotSignature = -1;
+    private static readonly int[] scratchOrder = new int[MaxPanels];
+    private static readonly Vector4[] scratchSlots = new Vector4[MaxPanels];
+    private static readonly Vector4[] scratchRanges = new Vector4[MaxPanels];
     private readonly List<Renderer> casters = new List<Renderer>();
     private readonly Vector3[] frustumCorners = new Vector3[4];
 
@@ -227,36 +232,72 @@ public sealed class LedGiStage : MonoBehaviour
     /// <summary>Number of panels that cast shadows (each has a volume and a shadow map of its own).</summary>
     public int ShadowSlots => shadowSlots;
 
+    /// <summary>Number of volumes the current panels need: one per panel that casts shadows, plus one per plane of the others.</summary>
+    public int CountVolumeSlots()
+    {
+        return BuildSlots(scratchOrder, scratchSlots, scratchRanges, out _);
+    }
+
+    // Changes whenever the slots have to be assigned again: a panel added, removed, moved or switched between casting and not.
     private int SlotSignature()
     {
-        int signature = panels.Count << MaxPanels;
+        int hash = panels.Count;
         for (int i = 0; i < panels.Count && i < MaxPanels; i++)
-            signature |= panels[i].castShadows ? 1 << i : 0;
-        return signature;
+        {
+            Panel p = panels[i];
+            hash = unchecked(hash * 31 + (p.castShadows ? 1 : 0));
+            hash = unchecked(hash * 31 + p.origin.GetHashCode());
+            hash = unchecked(hash * 31 + p.normal.GetHashCode());
+        }
+        return hash;
+    }
+
+    private static bool SamePlane(Panel a, Panel b)
+    {
+        Vector3 n = a.normal.normalized;
+        // same facing, and b's corners no further from a's plane than the distance the cut fades over
+        return Vector3.Dot(n, b.normal.normalized) > 0.9999f
+            && Mathf.Abs(Vector3.Dot(n, b.origin - a.origin)) < 0.01f
+            && Mathf.Abs(Vector3.Dot(n, b.origin + b.axisX + b.axisY - a.origin)) < 0.01f;
+    }
+
+    private int BuildSlots(int[] order, Vector4[] slotOf, Vector4[] ranges, out int shadowCount)
+    {
+        int count = Mathf.Min(panels.Count, MaxPanels);
+        int slots = 0, entries = 0;
+        for (int i = 0; i < count; i++)
+        {
+            if (!panels[i].castShadows)
+                continue;
+            slotOf[i] = new Vector4(slots, 0f, 0f, 0f);
+            ranges[slots++] = new Vector4(entries, entries + 1, 0f, 0f);
+            order[entries++] = i;
+        }
+        shadowCount = slots;
+        for (int i = 0; i < count; i++)
+            slotOf[i].y = panels[i].castShadows ? 1f : 0f; // y: already placed
+        for (int i = 0; i < count; i++)
+        {
+            if (slotOf[i].y > 0.5f)
+                continue;
+            int first = entries;
+            for (int j = i; j < count; j++)
+            {
+                if (slotOf[j].y > 0.5f || !SamePlane(panels[i], panels[j]))
+                    continue;
+                slotOf[j] = new Vector4(slots, 1f, 0f, 0f);
+                order[entries++] = j;
+            }
+            ranges[slots++] = new Vector4(first, entries, 0f, 0f);
+        }
+        for (int i = slots; i < MaxPanels; i++)
+            ranges[i] = Vector4.zero;
+        return Mathf.Max(slots, 1);
     }
 
     private void AssignSlots()
     {
-        int count = Mathf.Min(panels.Count, MaxPanels);
-        shadowSlots = 0;
-        for (int i = 0; i < count; i++)
-        {
-            if (panels[i].castShadows)
-            {
-                panelSlots[i] = new Vector4(shadowSlots, 0f, 0f, 0f);
-                slotOrder[shadowSlots++] = i;
-            }
-        }
-        int next = shadowSlots;
-        for (int i = 0; i < count; i++)
-        {
-            if (!panels[i].castShadows)
-            {
-                panelSlots[i] = new Vector4(shadowSlots, 0f, 0f, 0f);
-                slotOrder[next++] = i;
-            }
-        }
-        volumeSlots = shadowSlots + (next > shadowSlots ? 1 : 0);
+        volumeSlots = BuildSlots(slotOrder, panelSlots, slotRanges, out shadowSlots);
         slotSignature = SlotSignature();
     }
     private int kPattern;
@@ -409,8 +450,8 @@ public sealed class LedGiStage : MonoBehaviour
             return;
         if (cam.cameraType != CameraType.Game && cam.cameraType != CameraType.SceneView)
             return;
-        // Without a panel that casts shadows there is nothing to mask: SetGlobals binds a white mask instead.
-        bool wantMask = autoShadowMask && shadowSlots > 0 && (debugMode == 7 || debugMode == 8);
+        // Needed without shadows too: in mode 8 the mask is also what cuts each panel's light behind the panel.
+        bool wantMask = autoShadowMask && (debugMode == 7 || debugMode == 8);
         bool wantFog = fog;
         int width = cam.pixelWidth, height = cam.pixelHeight;
         if ((!wantMask && !wantFog) || width < 8 || height < 8)
@@ -697,13 +738,13 @@ public sealed class LedGiStage : MonoBehaviour
             Shader.SetGlobalTexture("_LedGiMergedShG", mergedG);
             Shader.SetGlobalTexture("_LedGiMergedShB", mergedB);
         }
-        // Volumes of one panel: cut the light behind the panel's plane (voxel interpolation leaks about one voxel there).
-        // Indexed by slot. The shared slot holds several panels, so it has no plane (zero: nothing is cut).
+        // Cut each volume's light behind the plane of its panels (voxel interpolation leaks about one voxel there).
+        // Indexed by slot: every panel of a slot lies in the same plane.
         for (int i = 0; i < panelPlanes.Length; i++)
         {
-            if (i < shadowSlots)
+            if (i < volumeSlots && i < panels.Count)
             {
-                Panel panel = panels[slotOrder[i]];
+                Panel panel = panels[slotOrder[(int)slotRanges[i].x]];
                 Vector3 n = panel.normal.normalized;
                 panelPlanes[i] = new Vector4(n.x, n.y, n.z, -Vector3.Dot(n, panel.origin));
             }
@@ -712,12 +753,7 @@ public sealed class LedGiStage : MonoBehaviour
         }
         Shader.SetGlobalVectorArray("_LedGiPanelPlaneArray", panelPlanes);
         Shader.SetGlobalVector("_LedGiPanelClip", new Vector4(1f / 0.02f, shadowSlots, 0f, 0f));
-        if (shadowSlots == 0)
-        {
-            // nothing casts shadows: the mask is not rendered, and every receiver reads "fully lit"
-            Shader.SetGlobalTexture("_LedGiShadowMask", Texture2D.whiteTexture);
-            Shader.SetGlobalVector("_LedGiShadowMaskSize", new Vector4(1f, 1f, 1f, 1f));
-        }
+
         if (shadowMaps != null)
         {
             Shader.SetGlobalTexture("_LedGiShadowMaps", shadowMaps);
@@ -906,7 +942,7 @@ public sealed class LedGiStage : MonoBehaviour
         c.SetComputeVectorParam(compute, "_FogVolMin", volumeMin);
         c.SetComputeVectorParam(compute, "_FogVolInvSize", new Vector4(1f / volumeSize.x, 1f / volumeSize.y, 1f / volumeSize.z, 0f));
         c.SetComputeVectorParam(compute, "_FogAtlas", new Vector4(PanelSlots, volumeResolution.x, shadowFlipY ? 1f : 0f, bars ? 1f : 0f));
-        // in slot order: the panels that cast shadows first (one slot each), then the panels of the shared slot
+        // in slot order: the panels that cast shadows first (one slot each), then the other panels plane by plane
         for (int i = 0; i < MaxPanels; i++)
         {
             bool used = i < fogPanels;
@@ -920,6 +956,7 @@ public sealed class LedGiStage : MonoBehaviour
         c.SetComputeVectorParam(compute, "_FogShadow", new Vector4(shadowBias, 1f / 0.02f, fogAttenuatesLight ? Mathf.Max(fogDensity, 0f) : 0f, shadowSlots));
         c.SetComputeMatrixArrayParam(compute, "_FogShadowVP", shadowVP);
         c.SetComputeVectorArrayParam(compute, "_FogPanelPlanes", panelPlanes);
+        c.SetComputeVectorArrayParam(compute, "_FogSlotRanges", slotRanges);
         c.SetComputeVectorArrayParam(compute, "_FogPanelOrigins", fogPanelOrigins);
         c.SetComputeVectorArrayParam(compute, "_FogPanelAxesX", fogPanelAxesX);
         c.SetComputeVectorArrayParam(compute, "_FogPanelAxesY", fogPanelAxesY);

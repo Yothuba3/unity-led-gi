@@ -86,7 +86,7 @@ With the merged volume this is three texture reads whatever the image resolution
 
 Baked occlusion would freeze the set, so the stage scenes bake no occlusion at all. Instead, each panel keeps its own volume and its own shadow map, rendered from the center of the panel with a wide field of view (150 degrees by default). The receiver multiplies each panel's light by that panel's visibility.
 
-Shadows are a per-panel choice (**Shadows > Panels That Cast Shadows**). A panel that casts shadows costs one volume and one shadow map. Every panel that does not is summed into one shared volume and needs no shadow map, so it adds nothing per frame beyond its tiles; with no shadow-casting panel at all the stage is a single volume with no shadow pass. A stage holds up to 16 panels. The light of a panel without shadows is not cut off behind the panel.
+Shadows are a per-panel choice (**Shadows > Panels That Cast Shadows**). A panel that casts shadows costs one volume and one shadow map. A panel that does not needs no shadow map and shares a volume with the other such panels that lie in the same plane, so its light is still cut off behind it. A stage holds up to 16 panels.
 
 A panel is a large area light, but the shadow map only sees the scene from one point. The soft shadow is therefore an approximation: the shadow is filtered with a blocker search followed by a variable-width filter (PCSS style), which makes it sharp where the occluder touches the receiver and wider with distance. **Light Size** sets how wide the penumbra gets.
 

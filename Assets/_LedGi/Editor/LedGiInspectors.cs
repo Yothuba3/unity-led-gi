@@ -283,11 +283,11 @@ public sealed class LedGiStageEditor : Editor
         int tiles = stage.TileCount;
         Vector3Int res = stage.volumeResolution;
         int voxels = res.x * res.y * res.z;
-        // panels that cast shadows have a volume and a shadow map each; all the others share one volume
+        // panels that cast shadows have a volume and a shadow map each; the others share one volume per plane
         int casters = 0;
         foreach (LedGiStage.Panel panel in stage.panels)
             casters += panel.castShadows ? 1 : 0;
-        int volumes = casters + (casters < panelCount ? 1 : 0);
+        int volumes = stage.CountVolumeSlots();
         string reason = stage.compute == null ? "No compute shader" : stage.weights == null ? "No weights" : panelCount == 0 ? "No panels"
             : panelCount > LedGiStage.MaxPanels ? "Too many panels" : !stage.isActiveAndEnabled ? "Disabled" : !stage.WeightsMatch ? "Weights out of date" : "Not initialized";
         LedGiInspectorUI.Title("LED Panel GI", stage.Ready, reason);
@@ -346,7 +346,7 @@ public sealed class LedGiStageEditor : Editor
             for (int i = 0; i < list.arraySize; i++)
                 LedGiInspectorUI.Field(list.GetArrayElementAtIndex(i).FindPropertyRelative("castShadows"), "Panel " + i);
             if (casters == 0)
-                EditorGUILayout.HelpBox("No panel casts shadows: one volume, no shadow maps and no shadow pass. The settings below have no effect.", MessageType.Info);
+                EditorGUILayout.HelpBox("No panel casts shadows, so no shadow maps are drawn and only the Screen-Space Mask settings below have an effect.", MessageType.Info);
 
             LedGiInspectorUI.Group("Shadow Maps");
             LedGiInspectorUI.Popup(P("shadowResolution"), "Resolution", ShadowSizeNames, ShadowSizes);

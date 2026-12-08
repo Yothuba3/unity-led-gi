@@ -69,7 +69,7 @@ TEXTURE3D(_LedGiMergedShG);
 TEXTURE3D(_LedGiMergedShB);
 float4 _LedGiPanelPlaneArray[LEDGI_MAX_PANELS];   // xyz: normal of the emitting side, w: -dot(normal, point on the panel)
 float4 _LedGiPanelClip;                       // x: 1 / distance over which the light fades behind the panel (m). 0 disables it
-                                              // y: number of slots with a shadow map. The slot after them, if any, is shared by the panels that cast no shadows
+                                              // y: number of slots with a shadow map. The slots after them hold the panels that cast no shadows, one per plane
 
 // Behind a panel, that panel gives no light.
 // Voxel interpolation alone leaks the front-side light one voxel behind the panel.
@@ -95,7 +95,7 @@ float2 LedGiDisk(int i, int count, float angle)
 float LedGiPanelShadowHard(int panel, float3 positionWS)
 {
     if (panel >= (int)_LedGiPanelClip.y)
-        return 1.0; // the shared slot: no shadow map
+        return 1.0; // a slot of panels that cast no shadows: no shadow map
     float4 clip = mul(_LedGiPanelShadowVP[panel], float4(positionWS, 1.0));
     if (clip.w <= 0.05)
         return 1.0;
@@ -112,7 +112,7 @@ float LedGiPanelShadowHard(int panel, float3 positionWS)
 float LedGiPanelShadow(int panel, float3 positionWS, float3 N, float angle)
 {
     if (panel >= (int)_LedGiPanelClip.y)
-        return 1.0; // the shared slot: no shadow map
+        return 1.0; // a slot of panels that cast no shadows: no shadow map
     float4 clip = mul(_LedGiPanelShadowVP[panel], float4(positionWS + N * _LedGiShadowParams.w, 1.0));
     float zr = clip.w;
     // The map is drawn from pullBack meters behind the panel: distances in the map are measured from there, while
