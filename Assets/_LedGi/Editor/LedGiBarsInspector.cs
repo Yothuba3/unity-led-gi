@@ -39,7 +39,7 @@ public sealed class LedGiBarsEditor : Editor
 
         int barCount = bars.bars.Count;
         int tiles = bars.TileCount;
-        Vector3Int res = bars.volumeResolution;
+        Vector3Int res = bars.VoxelResolution;
         int voxels = res.x * res.y * res.z;
         string reason = bars.compute == null ? "No compute shader" : bars.weights == null ? "No weights" : barCount == 0 ? "No bars"
             : !bars.isActiveAndEnabled ? "Disabled" : !bars.WeightsMatch ? "Weights out of date" : "Not initialized";
@@ -57,6 +57,10 @@ public sealed class LedGiBarsEditor : Editor
 
         string problem = LedGiInspectorUI.ValidateWeights(bars.weights, tiles, voxels, bars.weightColumns);
         if (problem != null && LedGiInspectorUI.Warning(problem, LedGiInspectorUI.RebakeLabel, LedGiInspectorUI.RebakeTip, !Application.isPlaying))
+            rebake = true;
+        if (problem == null && !bars.GridMatchesBake
+            && LedGiInspectorUI.Warning("The voxel layout of the stage has changed since the weights were baked, so the light of the bars is computed for the old voxel positions. Re-bake the weights.",
+                LedGiInspectorUI.RebakeLabel, LedGiInspectorUI.RebakeTip, !Application.isPlaying))
             rebake = true;
         int zeroBars = 0;
         foreach (LedGiBars.Bar bar in bars.bars)

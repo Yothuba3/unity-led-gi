@@ -38,6 +38,64 @@ public sealed class LedGiBars : MonoBehaviour
     public Vector3 volumeSize = Vector3.one;
     [Tooltip("Number of voxels along each axis. Changing it requires re-baking the weights.")]
     public Vector3Int volumeResolution = new Vector3Int(8, 8, 8);
+    // Voxel positions the weights were baked for (LedGiVoxelGrid.Hash; 0: uniform).
+    [SerializeField, HideInInspector] private int bakedGridHash;
+
+    /// <summary>Voxel positions the active bar volume that is added to a stage was baked for (0: uniform). The stage merges the bars only when it matches its own.</summary>
+    public static int StageGridHash { get; private set; }
+
+    /// <summary>
+    /// The stage's voxel positions, when the bars are added to a stage whose voxels are denser near the panels and the
+    /// two volumes cover the same box with the same resolution. The bars are then baked for those positions, so that
+    /// their volume lines up with the stage's. Null: uniform voxels.
+    /// </summary>
+    public LedGiVoxelGrid StageGrid()
+    {
+        if (!addToStage)
+            return null;
+        if (linkedStage == null && !stageSearched)
+        {
+            linkedStage = GetComponentInParent<LedGiStage>();
+            if (linkedStage == null)
+                linkedStage = FindFirstObjectByType<LedGiStage>();
+            stageSearched = true;
+        }
+        LedGiStage stage = linkedStage;
+        if (stage == null || stage.voxelLayout != LedGiStage.VoxelLayout.DenserNearPanels || stage.volumeMin != volumeMin
+            || stage.volumeSize != volumeSize || stage.volumeResolution != volumeResolution)
+            return null;
+        return stage.Grid;
+    }
+
+    [System.NonSerialized] private LedGiStage linkedStage;
+    [System.NonSerialized] private bool stageSearched;
+
+    /// <summary>Number of voxels along each axis: the stage's when the bars use its voxel positions (see StageGrid), volumeResolution otherwise.</summary>
+    public Vector3Int VoxelResolution
+    {
+        get
+        {
+            LedGiVoxelGrid grid = StageGrid();
+            return grid != null ? grid.Resolution : volumeResolution;
+        }
+    }
+
+    /// <summary>False when the voxels have moved since the weights were baked.</summary>
+    public bool GridMatchesBake
+    {
+        get
+        {
+            LedGiVoxelGrid grid = StageGrid();
+            return (grid != null ? grid.Hash : 0) == bakedGridHash;
+        }
+    }
+
+    /// <summary>Records that the weights now match the current voxel positions. Called by the bake.</summary>
+    public void MarkGridBaked()
+    {
+        LedGiVoxelGrid grid = StageGrid();
+        bakedGridHash = grid != null ? grid.Hash : 0;
+    }
 
     [Tooltip("Bars (world space end points). Changing them requires re-baking the weights.")]
     public List<Bar> bars = new List<Bar>();
@@ -122,14 +180,14 @@ public sealed class LedGiBars : MonoBehaviour
     public int TileColumns => BarColumns + (screen ? Mathf.Max(screenTilesX, 1) : 0);
     public int TileCount => TileColumns * TileRows;
     public bool Ready => compute != null && weights != null && colors != null && colorData.Length == SegmentCount
-        && shR != null && shR.width == volumeResolution.x && WeightsMatch;
+        && shR != null && shR.width == VoxelResolution.x && WeightsMatch;
     /// <summary>False when the bars, the segment count or the volume resolution changed since the bake.</summary>
     public bool WeightsMatch
     {
         get
         {
             int columns = Mathf.Max(weightColumns, 1);
-            int voxels = volumeResolution.x * volumeResolution.y * volumeResolution.z;
+            int voxels = VoxelResolution.x * VoxelResolution.y * VoxelResolution.z;
             return weights != null && weights.width == TileCount * columns && weights.height == (voxels + columns - 1) / columns;
         }
     }
@@ -153,10 +211,10 @@ public sealed class LedGiBars : MonoBehaviour
     {
         bool wantVoxels = gizmos.voxels != LedGiGizmoSettings.VoxelMode.Off && gizmos.voxelIrradiance;
         if (Ready && wantVoxels)
-            gizmoReadback.Request(screen ? (Texture)tiles : colors, shR, shG, shB, volumeResolution, 1, true);
+            gizmoReadback.Request(screen ? (Texture)tiles : colors, shR, shG, shB, VoxelResolution, 1, true);
         else if (Ready && screen && gizmos.tileColors)
-            gizmoReadback.Request(tiles, shR, shG, shB, volumeResolution, 1, false);
-        LedGiGizmos.DrawVolume(volumeMin, volumeSize, volumeResolution, gizmos, Ready ? gizmoReadback.Voxels : null);
+            gizmoReadback.Request(tiles, shR, shG, shB, VoxelResolution, 1, false);
+        LedGiGizmos.DrawVolume(volumeMin, volumeSize, VoxelResolution, gizmos, Ready ? gizmoReadback.Voxels : null);
         int segments = Mathf.Max(segmentsPerBar, 1);
         bool haveColors = colorData != null && colorData.Length == SegmentCount;
         for (int i = 0; i < bars.Count; i++)
@@ -226,6 +284,7 @@ public sealed class LedGiBars : MonoBehaviour
 
     public void Rebuild()
     {
+        stageSearched = false;
         Release();
         Allocate();
         UpdateNow();
@@ -234,8 +293,8 @@ public sealed class LedGiBars : MonoBehaviour
     public void UpdateNow()
     {
         // Re-create the buffers when the bars, the segment count or the resolution changed.
-        if (colors == null || colorData.Length != SegmentCount || (shR != null && (shR.width != volumeResolution.x
-            || shR.height != volumeResolution.y || shR.volumeDepth != volumeResolution.z))
+        if (colors == null || colorData.Length != SegmentCount || (shR != null && (shR.width != VoxelResolution.x
+            || shR.height != VoxelResolution.y || shR.volumeDepth != VoxelResolution.z))
             || allocatedScreen != screen || (screen && allocatedScreenTiles != new Vector2Int(screenTilesX, screenTilesY)))
             Allocate();
         if (colors == null)
@@ -287,9 +346,9 @@ public sealed class LedGiBars : MonoBehaviour
             cmd.CopyTexture(screenTiles, 0, 0, 0, 0, screenTilesX, screenTilesY, tiles, 0, 0, barColumns, 0);
             tileSource = tiles;
         }
-        cmd.SetComputeIntParam(compute, "_VolSizeX", volumeResolution.x);
-        cmd.SetComputeIntParam(compute, "_VolSizeY", volumeResolution.y);
-        cmd.SetComputeIntParam(compute, "_VolSizeZ", volumeResolution.z);
+        cmd.SetComputeIntParam(compute, "_VolSizeX", VoxelResolution.x);
+        cmd.SetComputeIntParam(compute, "_VolSizeY", VoxelResolution.y);
+        cmd.SetComputeIntParam(compute, "_VolSizeZ", VoxelResolution.z);
         cmd.SetComputeIntParam(compute, "_TileCountX", TileColumns);
         cmd.SetComputeIntParam(compute, "_TileCountY", TileRows);
         cmd.SetComputeIntParam(compute, "_WeightColumns", Mathf.Max(weightColumns, 1));
@@ -300,7 +359,7 @@ public sealed class LedGiBars : MonoBehaviour
         cmd.SetComputeTextureParam(compute, kVolumeUpdate, "_ShR", shR);
         cmd.SetComputeTextureParam(compute, kVolumeUpdate, "_ShG", shG);
         cmd.SetComputeTextureParam(compute, kVolumeUpdate, "_ShB", shB);
-        cmd.DispatchCompute(compute, kVolumeUpdate, Groups(volumeResolution.x), Groups(volumeResolution.y), Groups(volumeResolution.z));
+        cmd.DispatchCompute(compute, kVolumeUpdate, Groups(VoxelResolution.x), Groups(VoxelResolution.y), Groups(VoxelResolution.z));
         Graphics.ExecuteCommandBuffer(cmd);
 
         if (addToStage)
@@ -311,7 +370,9 @@ public sealed class LedGiBars : MonoBehaviour
             Shader.SetGlobalTexture("_LedGiBarShB", shB);
             Shader.SetGlobalVector("_LedGiBarVolMin", volumeMin);
             Shader.SetGlobalVector("_LedGiBarVolInvSize", new Vector4(1f / volumeSize.x, 1f / volumeSize.y, 1f / volumeSize.z, 0f));
-            Shader.SetGlobalVector("_LedGiBarParams", new Vector4(debugMode == 3 ? 0f : 1f, normalBias, 0f, 0f));
+            // z: the bar volume uses the stage's voxel positions (denser near the panels)
+            Shader.SetGlobalVector("_LedGiBarParams", new Vector4(debugMode == 3 ? 0f : 1f, normalBias, bakedGridHash != 0 ? 1f : 0f, 0f));
+            StageGridHash = bakedGridHash;
             return;
         }
         // Without a stage the bars drive receiver mode 8 by themselves: their volume is the merged volume and the
@@ -321,7 +382,7 @@ public sealed class LedGiBars : MonoBehaviour
         Shader.SetGlobalTexture("_LedGiMergedShB", shB);
         Shader.SetGlobalTexture("_LedGiShadowMask", Texture2D.whiteTexture);
         Shader.SetGlobalVector("_LedGiShadowMaskSize", new Vector4(1f, 1f, 1f, 1f));
-        Shader.SetGlobalVector("_LedGiAtlasParams", new Vector4(1f, volumeResolution.x, 0f, 1f));
+        Shader.SetGlobalVector("_LedGiAtlasParams", new Vector4(1f, VoxelResolution.x, 0f, 1f));
         Shader.SetGlobalVector("_LedGiBarParams", Vector4.zero);
         if (screen)
             Shader.SetGlobalTexture("_LedGiVideo", video);
@@ -563,10 +624,10 @@ public sealed class LedGiBars : MonoBehaviour
 
     private RenderTexture Make3D()
     {
-        var rt = new RenderTexture(volumeResolution.x, volumeResolution.y, 0, RenderTextureFormat.ARGBHalf, RenderTextureReadWrite.Linear)
+        var rt = new RenderTexture(VoxelResolution.x, VoxelResolution.y, 0, RenderTextureFormat.ARGBHalf, RenderTextureReadWrite.Linear)
         {
             dimension = TextureDimension.Tex3D,
-            volumeDepth = volumeResolution.z,
+            volumeDepth = VoxelResolution.z,
             enableRandomWrite = true,
             useMipMap = false,
             filterMode = FilterMode.Bilinear,

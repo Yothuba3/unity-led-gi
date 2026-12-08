@@ -141,6 +141,8 @@ Shader "Hidden/LedGi/Fog"
             if (_LedGiAtlasParams.w > 0.5)
             {
                 float3 b = (p + n * _LedGiBarParams.y - _LedGiBarVolMin.xyz) * _LedGiBarVolInvSize.xyz;
+                if (_LedGiBarParams.z > 0.5)
+                    b = LedGiWarp(b);
                 float3 e = MaskLight(SAMPLE_TEXTURE3D_LOD(_LedGiBarShR, ledgi_linear_clamp_sampler, b, 0),
                                      SAMPLE_TEXTURE3D_LOD(_LedGiBarShG, ledgi_linear_clamp_sampler, b, 0),
                                      SAMPLE_TEXTURE3D_LOD(_LedGiBarShB, ledgi_linear_clamp_sampler, b, 0), n);

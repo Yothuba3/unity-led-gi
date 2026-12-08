@@ -272,6 +272,11 @@ public sealed class LedGiStageEditor : Editor
         return Application.isPlaying;
     }
 
+    private static string CellRange(LedGiVoxelGrid grid, int axis)
+    {
+        return grid.MinCell[axis].ToString("0.00") + "-" + grid.MaxCell[axis].ToString("0.00");
+    }
+
     public override void OnInspectorGUI()
     {
         var stage = (LedGiStage)target;
@@ -281,13 +286,14 @@ public sealed class LedGiStageEditor : Editor
 
         int panelCount = stage.panels.Count;
         int tiles = stage.TileCount;
-        Vector3Int res = stage.volumeResolution;
+        Vector3Int res = stage.VoxelResolution;
         int voxels = res.x * res.y * res.z;
         // panels that cast shadows have a volume and a shadow map each; all the others share two volumes
         int casters = 0;
         foreach (LedGiStage.Panel panel in stage.panels)
             casters += panel.castShadows ? 1 : 0;
         int volumes = stage.CountVolumeSlots();
+        bool adaptive = stage.voxelLayout == LedGiStage.VoxelLayout.DenserNearPanels;
         string reason = stage.compute == null ? "No compute shader" : stage.weights == null ? "No weights" : panelCount == 0 ? "No panels"
             : panelCount > LedGiStage.MaxPanels ? "Too many panels" : !stage.isActiveAndEnabled ? "Disabled" : !stage.WeightsMatch ? "Weights out of date" : "Not initialized";
         LedGiInspectorUI.Title("LED Panel GI", stage.Ready, reason);
@@ -295,7 +301,10 @@ public sealed class LedGiStageEditor : Editor
         var stats = new List<string>
         {
             "<b>Panels</b>  " + panelCount + "   <b>Tiles</b>  " + tiles + " (" + stage.tilesX + " x " + stage.tilesY + " per panel)",
-            LedGiInspectorUI.VoxelStat(stage.volumeSize, res, "  x " + volumes + (volumes == 1 ? " volume" : " volumes")),
+            adaptive
+                ? "<b>Voxels</b>  " + voxels.ToString("N0") + " (" + res.x + " x " + res.y + " x " + res.z + ", cell "
+                    + CellRange(stage.Grid, 0) + " x " + CellRange(stage.Grid, 1) + " x " + CellRange(stage.Grid, 2) + " m)  x " + volumes + (volumes == 1 ? " volume" : " volumes")
+                : LedGiInspectorUI.VoxelStat(stage.volumeSize, res, "  x " + volumes + (volumes == 1 ? " volume" : " volumes")),
             LedGiInspectorUI.WeightStat(stage.weights, voxels, tiles),
             casters == 0 ? "<b>Shadow maps</b>  none (no panel casts shadows)"
                 : "<b>Shadow maps</b>  " + casters + " x " + stage.shadowResolution + "²" + (stage.renderShadowMaps ? " (rendered every update)" : " (not updated)"),
@@ -304,6 +313,10 @@ public sealed class LedGiStageEditor : Editor
 
         string problem = LedGiInspectorUI.ValidateWeights(stage.weights, tiles, voxels, stage.weightColumns);
         if (problem != null && LedGiInspectorUI.Warning(problem, LedGiInspectorUI.RebakeLabel, LedGiInspectorUI.RebakeTip, !Application.isPlaying))
+            rebake = 1;
+        if (problem == null && !stage.GridMatchesBake
+            && LedGiInspectorUI.Warning("The voxel layout has changed since the weights were baked, so the light is computed for the old voxel positions. Re-bake the weights.",
+                LedGiInspectorUI.RebakeLabel, LedGiInspectorUI.RebakeTip, !Application.isPlaying))
             rebake = 1;
         if (panelCount > LedGiStage.MaxPanels)
             LedGiInspectorUI.Warning("At most " + LedGiStage.MaxPanels + " panels are supported, so the light is not updated. Remove panels in Setup.");
@@ -417,7 +430,20 @@ public sealed class LedGiStageEditor : Editor
                 LedGiInspectorUI.Group("Volume");
                 LedGiInspectorUI.Field(P("volumeMin"), "Min");
                 LedGiInspectorUI.Field(P("volumeSize"), "Size");
-                LedGiInspectorUI.Field(P("volumeResolution"), "Resolution");
+                LedGiInspectorUI.Field(P("volumeResolution"),
+                    P("voxelLayout").enumValueIndex == (int)LedGiStage.VoxelLayout.DenserNearPanels ? "Base Resolution" : "Resolution");
+                LedGiInspectorUI.Field(P("voxelLayout"), "Voxel Layout");
+                if (P("voxelLayout").enumValueIndex == (int)LedGiStage.VoxelLayout.DenserNearPanels)
+                {
+                    using (new EditorGUI.IndentLevelScope())
+                    {
+                        LedGiInspectorUI.Field(P("panelVoxelDensity"), "Density Near Panels");
+                        LedGiInspectorUI.Field(P("panelVoxelRange"), "Range");
+                        SerializedProperty detailList = P("panels");
+                        for (int i = 0; i < detailList.arraySize; i++)
+                            LedGiInspectorUI.Field(detailList.GetArrayElementAtIndex(i).FindPropertyRelative("voxelDetail"), "Panel " + i + " Detail");
+                    }
+                }
 
                 LedGiInspectorUI.Group("Panels");
                 LedGiInspectorUI.Field(P("tilesX"), "Tiles X");
@@ -434,7 +460,18 @@ public sealed class LedGiStageEditor : Editor
 
         LedGiInspectorUI.Actions(out bool rebakeButton, out bool rebuildButton, stage.volumeMin, stage.volumeSize);
         if (rebakeButton)
+        {
             rebake = 1;
+            // The bake uses the layout stored in Setup > Panels, not the transforms of the panel renderers.
+            if (!stage.PanelsMatchRenderers())
+            {
+                int choice = EditorUtility.DisplayDialogComplex("Re-bake LED GI Weights",
+                    "A panel renderer has been moved, rotated or scaled since the last bake. Copy the layout from the panel renderers before baking?\n\n"
+                    + "Keep Stored Layout bakes for the positions in Setup > Panels, so the light stays where it was.",
+                    "Sync Panels And Re-bake", "Cancel", "Keep Stored Layout");
+                rebake = choice == 0 ? 2 : choice == 2 ? 1 : 0;
+            }
+        }
         rebuild |= rebuildButton;
 
         if (rebuild && stage.isActiveAndEnabled)

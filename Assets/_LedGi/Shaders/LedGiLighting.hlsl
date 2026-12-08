@@ -29,9 +29,29 @@ struct LedGiLight
     float3 specular;  // light from the reflection direction (radiance blurred by roughness)
 };
 
+// Voxels denser near the panels (LedGiVoxelGrid): each axis is stretched on its own, so that the voxels are smaller close
+// to the panels facing along it. The table holds the texture coordinate at evenly spaced positions across the volume.
+#define LEDGI_WARP_KNOTS 256
+float4 _LedGiWarp[LEDGI_WARP_KNOTS];  // xyz: texture coordinate at knot k of each axis
+float4 _LedGiWarpParams;              // x: 1 when the voxels are denser near the panels
+
+// Position in the volume (0 to 1 along each axis) -> texture coordinate. Outside the volume it carries on linearly.
+float3 LedGiWarp(float3 t)
+{
+    if (_LedGiWarpParams.x < 0.5)
+        return t;
+    float3 c = saturate(t);
+    float3 s = c * (LEDGI_WARP_KNOTS - 1);
+    int3 i = min((int3)s, LEDGI_WARP_KNOTS - 2);
+    float3 f = s - i;
+    return float3(lerp(_LedGiWarp[i.x].x, _LedGiWarp[i.x + 1].x, f.x),
+                  lerp(_LedGiWarp[i.y].y, _LedGiWarp[i.y + 1].y, f.y),
+                  lerp(_LedGiWarp[i.z].z, _LedGiWarp[i.z + 1].z, f.z)) + (t - c);
+}
+
 float3 LedGiVolumeUVW(float3 positionWS, float3 normalWS)
 {
-    return (positionWS + normalWS * _LedGiParams.y - _LedGiVolMin.xyz) * _LedGiVolInvSize.xyz;
+    return LedGiWarp((positionWS + normalWS * _LedGiParams.y - _LedGiVolMin.xyz) * _LedGiVolInvSize.xyz);
 }
 
 // Non-linear L1 reconstruction (Geomerics). Evaluated linearly, shadow edges become kinked and the
@@ -70,8 +90,14 @@ TEXTURE3D(_LedGiMergedShB);
 float4 _LedGiPanelPlaneArray[LEDGI_MAX_PANELS];   // xyz: normal of the emitting side, w: -dot(normal, point on the panel)
 float4 _LedGiPanelClip;                       // x: 1 / distance over which the light fades behind the panel (m). 0 disables it
                                               // y: number of slots with a shadow map. After them come, if any panel casts no shadows, the two shared volumes
+                                              // z: number of panel rectangles below
+// Every panel's rectangle, in slot order (the panels with a shadow map first).
+float4 _LedGiPanelOrigins[LEDGI_MAX_PANELS];  // xyz: corner at UV (0,0)
+float4 _LedGiPanelAxesX[LEDGI_MAX_PANELS];    // xyz: direction of the edge along U, w: its length (m)
+float4 _LedGiPanelAxesY[LEDGI_MAX_PANELS];
 
-float4 _LedGiFlatParams;                      // x: number of panels that cast no shadows, y: width of the soft edge around their rectangles (m)
+float4 _LedGiFlatParams;                      // x: number of panels that cast no shadows
+float4 _LedGiFlatMargins[LEDGI_MAX_PANELS];   // x: how far around a panel's rectangle the read position is moved (m)
 float4 _LedGiFlatPlanes[LEDGI_MAX_PANELS];    // xyz: normal of the emitting side, w: -dot(normal, point on the panel)
 float4 _LedGiFlatOrigins[LEDGI_MAX_PANELS];   // xyz: corner at UV (0,0), w: how close to the panel's plane the read position is moved (m)
 float4 _LedGiFlatAxesX[LEDGI_MAX_PANELS];     // xyz: direction of the edge along U, w: its length (m)
@@ -83,6 +109,8 @@ float4 _LedGiFlatAxesY[LEDGI_MAX_PANELS];
 // of the voxels behind it, and is used wherever the point is behind one of them. Next to a panel the second volume
 // changes within one cell, so there the read position is moved away from the panel's plane until every voxel it
 // touches lies on the point's own side: the cut is then exactly at the panel, and the other panels' light is kept.
+// With voxels denser near the panels (LedGiStage.VoxelLayout) the voxels at a panel are small, so the read position is
+// moved by less.
 
 // True when the point is behind one of the panels that cast no shadows.
 bool LedGiFlatBehind(float3 positionWS)
@@ -111,26 +139,31 @@ float3 LedGiFlatOffset(float3 positionWS)
         float u = dot(r, _LedGiFlatAxesX[i].xyz);
         float v = dot(r, _LedGiFlatAxesY[i].xyz);
         float outside = max(max(-u, u - _LedGiFlatAxesX[i].w), max(-v, v - _LedGiFlatAxesY[i].w));
-        // the whole rectangle and one cell around it, fading out over the next cell
-        float inside = saturate(2.0 - outside / max(_LedGiFlatParams.y, 1e-4));
+        // the whole rectangle and a margin around it, fading out over as much again
+        float inside = saturate(2.0 - outside / max(_LedGiFlatMargins[i].x, 1e-4));
         offset += _LedGiFlatPlanes[i].xyz * ((d < 0.0 ? -1.0 : 1.0) * (depth - abs(d)) * inside);
     }
     return offset;
 }
 
-// Outside the volume a read repeats the outermost voxels, so behind a panel that lies on that side the shared light
-// cannot be told apart: it is dropped there. Returns 1 everywhere else.
+// Outside the volume a read repeats the outermost voxels: the light is the one at the nearest point of the volume.
+// That is wrong only where a panel's plane passes between the two (the point is behind the panel, the nearest point of
+// the volume is in front of it): there the shared light cannot be told apart and is dropped. Returns 1 everywhere else,
+// so surfaces that lie on the faces of the volume (the walls and the floor of a room) keep the light of the other panels.
 float LedGiFlatFront(float3 positionWS)
 {
     float3 uvw = (positionWS - _LedGiVolMin.xyz) * _LedGiVolInvSize.xyz;
     if (all(uvw >= 0.0) && all(uvw <= 1.0))
         return 1.0;
+    float3 nearest = _LedGiVolMin.xyz + saturate(uvw) / _LedGiVolInvSize.xyz;
     float keep = 1.0;
     int count = min((int)_LedGiFlatParams.x, LEDGI_MAX_PANELS);
     for (int i = 0; i < count; i++)
     {
         float d = dot(_LedGiFlatPlanes[i].xyz, positionWS) + _LedGiFlatPlanes[i].w;
-        keep *= 1.0 - saturate(-d * _LedGiPanelClip.x);
+        float dNearest = dot(_LedGiFlatPlanes[i].xyz, nearest) + _LedGiFlatPlanes[i].w;
+        if (dNearest >= 0.0)
+            keep *= 1.0 - saturate(-d * _LedGiPanelClip.x);
     }
     return keep;
 }
@@ -157,11 +190,61 @@ float2 LedGiDisk(int i, int count, float angle)
     return r * float2(cos(a), sin(a));
 }
 
+// A panel is solid: it blocks the light of the other panels. The shadow maps cannot show that (their eye is pulled
+// back behind the panel, which may put it behind a neighboring panel too), so it is worked out from the rectangles:
+// the line from the center of the lit panel to the point is tested against every other panel. The edge of that
+// shadow is softened by the width the penumbra of a light as large as the lit panel has there.
+// Returns the fraction of the light that gets through.
+float LedGiPanelUnblocked(int panel, float3 positionWS)
+{
+    float3 source = _LedGiPanelOrigins[panel].xyz
+        + (_LedGiPanelAxesX[panel].xyz * _LedGiPanelAxesX[panel].w + _LedGiPanelAxesY[panel].xyz * _LedGiPanelAxesY[panel].w) * 0.5;
+    float halfLight = 0.5 * min(_LedGiPanelAxesX[panel].w, _LedGiPanelAxesY[panel].w);
+    float through = 1.0;
+    int count = min((int)_LedGiPanelClip.z, LEDGI_MAX_PANELS);
+    for (int i = 0; i < count; i++)
+    {
+        if (i == panel)
+            continue;
+        float3 ax = _LedGiPanelAxesX[i].xyz, ay = _LedGiPanelAxesY[i].xyz;
+        float3 n = cross(ax, ay);
+        float ds = dot(n, source - _LedGiPanelOrigins[i].xyz);
+        float dp = dot(n, positionWS - _LedGiPanelOrigins[i].xyz);
+        if (ds * dp >= 0.0)
+            continue; // both on the same side of that panel
+        float t = ds / (ds - dp);
+        float3 h = lerp(source, positionWS, t) - _LedGiPanelOrigins[i].xyz;
+        float u = dot(h, ax), v = dot(h, ay);
+        float inside = min(min(u, _LedGiPanelAxesX[i].w - u), min(v, _LedGiPanelAxesY[i].w - v)); // m inside the rectangle
+        float width = max(halfLight * (1.0 - t), 0.02);
+        through *= 1.0 - saturate(inside / width * 0.5 + 0.5);
+    }
+    return through;
+}
+
+float LedGiPanelShadowMapHard(int panel, float3 positionWS);
+float LedGiPanelShadowMap(int panel, float3 positionWS, float3 N, float angle);
+
 // For the fog: a hard shadow with a single lookup
 float LedGiPanelShadowHard(int panel, float3 positionWS)
 {
     if (panel >= (int)_LedGiPanelClip.y)
         return 1.0; // the shared slot: no shadow map
+    float through = LedGiPanelUnblocked(panel, positionWS);
+    return through > 0.0 ? through * LedGiPanelShadowMapHard(panel, positionWS) : 0.0;
+}
+
+// For surfaces: blur by a penumbra width derived from the blocker distance (area-light look, tight at contact)
+float LedGiPanelShadow(int panel, float3 positionWS, float3 N, float angle)
+{
+    if (panel >= (int)_LedGiPanelClip.y)
+        return 1.0; // the shared slot: no shadow map
+    float through = LedGiPanelUnblocked(panel, positionWS);
+    return through > 0.0 ? through * LedGiPanelShadowMap(panel, positionWS, N, angle) : 0.0;
+}
+
+float LedGiPanelShadowMapHard(int panel, float3 positionWS)
+{
     float4 clip = mul(_LedGiPanelShadowVP[panel], float4(positionWS, 1.0));
     if (clip.w <= 0.05)
         return 1.0;
@@ -174,11 +257,8 @@ float LedGiPanelShadowHard(int panel, float3 positionWS)
     return blocker >= clip.w - _LedGiShadowParams.z * 2.0 ? 1.0 : 0.0;
 }
 
-// For surfaces: blur by a penumbra width derived from the blocker distance (area-light look, tight at contact)
-float LedGiPanelShadow(int panel, float3 positionWS, float3 N, float angle)
+float LedGiPanelShadowMap(int panel, float3 positionWS, float3 N, float angle)
 {
-    if (panel >= (int)_LedGiPanelClip.y)
-        return 1.0; // the shared slot: no shadow map
     float4 clip = mul(_LedGiPanelShadowVP[panel], float4(positionWS + N * _LedGiShadowParams.w, 1.0));
     float zr = clip.w;
     // The map is drawn from pullBack meters behind the panel: distances in the map are measured from there, while
@@ -382,11 +462,13 @@ TEXTURE3D(_LedGiBarShG);
 TEXTURE3D(_LedGiBarShB);
 float4 _LedGiBarVolMin;      // xyz: minimum corner of the bar volume
 float4 _LedGiBarVolInvSize;  // xyz: 1 / size
-float4 _LedGiBarParams;      // x: 1 while a bar volume is active, y: offset along the normal
+float4 _LedGiBarParams;      // x: 1 while a bar volume is active, y: offset along the normal, z: 1 when it uses the stage's voxel positions (LedGiWarp)
 
 LedGiLight LedGiSampleBars(float3 positionWS, float3 N, float3 R, float perceptualRoughness)
 {
     float3 uvw = (positionWS + N * _LedGiBarParams.y - _LedGiBarVolMin.xyz) * _LedGiBarVolInvSize.xyz;
+    if (_LedGiBarParams.z > 0.5)
+        uvw = LedGiWarp(uvw);
     float4 shR = LedGiSampleVolume(TEXTURE3D_ARGS(_LedGiBarShR, ledgi_linear_clamp_sampler), uvw);
     float4 shG = LedGiSampleVolume(TEXTURE3D_ARGS(_LedGiBarShG, ledgi_linear_clamp_sampler), uvw);
     float4 shB = LedGiSampleVolume(TEXTURE3D_ARGS(_LedGiBarShB, ledgi_linear_clamp_sampler), uvw);

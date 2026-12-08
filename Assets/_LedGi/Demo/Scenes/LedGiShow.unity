@@ -627,38 +627,55 @@ MonoBehaviour:
   volumeMin: {x: -35, y: 0, z: -50}
   volumeSize: {x: 70, y: 22, z: 100}
   volumeResolution: {x: 35, y: 10, z: 40}
+  voxelLayout: 0
+  panelVoxelDensity: 3
+  panelVoxelRange: 2
+  bakedGridHash: 0
   panels:
-  - origin: {x: -21.160254, y: 3.6, z: 41}
-    axisX: {x: 8.660254, y: 0, z: 5}
+  - origin: {x: -21.160255, y: 3.6000004, z: 41}
+    axisX: {x: 8.660254, y: 0, z: 5.0000005}
     axisY: {x: 0, y: 10, z: 0}
-    normal: {x: 0.5, y: 0, z: -0.8660254}
+    normal: {x: 0.50000006, y: -0, z: -0.8660254}
     renderer: {fileID: 551601574}
-  - origin: {x: -12, y: 3.6, z: 46}
+    brightness: 1
+    castShadows: 1
+    voxelDetail: 1
+  - origin: {x: -12, y: 3.6000004, z: 46}
     axisX: {x: 24, y: 0, z: 0}
     axisY: {x: 0, y: 10, z: 0}
-    normal: {x: 0, y: 0, z: -1}
+    normal: {x: -0, y: -0, z: -1}
     renderer: {fileID: 849763767}
-  - origin: {x: 12.5, y: 3.6, z: 46}
-    axisX: {x: 8.660254, y: 0, z: -5}
+    brightness: 1
+    castShadows: 1
+    voxelDetail: 1
+  - origin: {x: 14.479873, y: 3.6000004, z: 39.41}
+    axisX: {x: 8.660254, y: 0, z: -5.0000005}
     axisY: {x: 0, y: 10, z: 0}
-    normal: {x: -0.5, y: 0, z: -0.8660254}
+    normal: {x: -0.50000006, y: -0, z: -0.8660254}
     renderer: {fileID: 1307320912}
-  - origin: {x: -12, y: 19.2, z: 22.5}
+    brightness: 1
+    castShadows: 1
+    voxelDetail: 1
+  - origin: {x: -12, y: 19.2, z: 22.500004}
     axisX: {x: 24, y: 0, z: 0}
-    axisY: {x: 0, y: 0, z: -13.5}
-    normal: {x: 0, y: -1, z: 0}
+    axisY: {x: 0, y: -0.0000016093259, z: -13.500006}
+    normal: {x: -0, y: -1.0000001, z: 0.00000011920929}
     renderer: {fileID: 1217042291}
+    brightness: 1
+    castShadows: 1
+    voxelDetail: 1
   - origin: {x: -17, y: 1.5, z: 31.97}
     axisX: {x: 34, y: 0, z: 0}
     axisY: {x: 0, y: 1, z: 0}
-    normal: {x: 0, y: 0, z: -1}
+    normal: {x: -0, y: -0, z: -1}
     renderer: {fileID: 390111886}
+    brightness: 1
+    castShadows: 1
+    voxelDetail: 1
   tilesX: 12
   tilesY: 7
-  patternMode: 6
+  patternMode: 1
   patternTime: 4.05
-  panelGain: {x: 1, y: 1, z: 1, w: 1}
-  panelGainHigh: {x: 1, y: 1, z: 1, w: 1}
   animate: 1
   intensity: 12
   normalBias: 0.3
@@ -1785,6 +1802,7 @@ MonoBehaviour:
   volumeMin: {x: -35, y: 0, z: -50}
   volumeSize: {x: 70, y: 22, z: 100}
   volumeResolution: {x: 48, y: 14, z: 42}
+  bakedGridHash: 0
   bars:
   - start: {x: -21.5, y: 3, z: 31.85}
     end: {x: -21.5, y: 17.2, z: 31.85}
@@ -3647,7 +3665,7 @@ Transform:
   m_GameObject: {fileID: 1307320911}
   serializedVersion: 2
   m_LocalRotation: {x: -0, y: 0.25881907, z: -0, w: 0.9659259}
-  m_LocalPosition: {x: 16.830128, y: 8.6, z: 43.5}
+  m_LocalPosition: {x: 18.81, y: 8.6, z: 36.91}
   m_LocalScale: {x: 10, y: 10, z: 1}
   m_ConstrainProportionsScale: 0
   m_Children: []
@@ -4284,7 +4302,7 @@ GameObject:
   m_Icon: {fileID: 0}
   m_NavMeshLayer: 0
   m_StaticEditorFlags: 0
-  m_IsActive: 1
+  m_IsActive: 0
 --- !u!4 &1696575703
 Transform:
   m_ObjectHideFlags: 0

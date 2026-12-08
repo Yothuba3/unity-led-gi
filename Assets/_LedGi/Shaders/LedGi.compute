@@ -13,6 +13,7 @@
 #pragma kernel VolumeUpdate
 #pragma kernel VolumeMerge
 #pragma kernel FogInject
+#pragma kernel ShadowMoments
 #pragma kernel FogIntegrate
 #pragma kernel BeamLineTable
 
@@ -45,7 +46,26 @@ int _PanelCount;    // number of panels (used with _PanelAtlas >= 1)
 float4 _PanelSlots[FOG_MAX_PANELS];  // x: the volume each panel is summed into (several panels may share one)
 float4 _PanelPlanes[FOG_MAX_PANELS]; // per panel. xyz: normal of the emitting side, w: -dot(normal, point on the panel)
 float4 _UpdateVolMin;                // minimum corner of the volume
-float4 _UpdateVolCell;               // xyz: size of one voxel (m)
+float4 _UpdateVolCell;               // xyz: size of one voxel (m), when every voxel has the same size
+#define LEDGI_MAX_RESOLUTION 512     // LedGiLimits.MaxResolution
+#define LEDGI_WARP_KNOTS 256         // LedGiVoxelGrid.Knots
+float4 _VoxelCenters[LEDGI_MAX_RESOLUTION]; // xyz: world position of the center of voxel i along each axis
+float4 _Warp[LEDGI_WARP_KNOTS];      // xyz: texture coordinate at knot k of each axis (voxels denser near the panels)
+float4 _WarpParams;                  // x: 1 when the voxels are denser near the panels
+
+// Position in the volume (0 to 1 along each axis) -> texture coordinate. See LedGiWarp in LedGiLighting.hlsl.
+float3 VolumeWarp(float3 t)
+{
+    if (_WarpParams.x < 0.5)
+        return t;
+    float3 c = saturate(t);
+    float3 s = c * (LEDGI_WARP_KNOTS - 1);
+    int3 i = min((int3)s, LEDGI_WARP_KNOTS - 2);
+    float3 f = s - i;
+    return float3(lerp(_Warp[i.x].x, _Warp[i.x + 1].x, f.x),
+                  lerp(_Warp[i.y].y, _Warp[i.y + 1].y, f.y),
+                  lerp(_Warp[i.z].z, _Warp[i.z + 1].z, f.z)) + (t - c);
+}
 int _WeightColumns; // voxels per row of the weights texture (wrapped so the texture stays within the size limit)
 float _LedIntensity;
 
@@ -226,7 +246,7 @@ void VolumeUpdate(uint3 id : SV_DispatchThreadID)
         return;
     int localX = id.x % _VolSizeX;
     int voxel = localX + id.y * _VolSizeX + id.z * _VolSizeX * _VolSizeY;
-    float3 center = _UpdateVolMin.xyz + (float3(localX, id.y, id.z) + 0.5) * _UpdateVolCell.xyz;
+    float3 center = float3(_VoxelCenters[localX].x, _VoxelCenters[id.y].y, _VoxelCenters[id.z].z);
     float4 r = 0.0;
     float4 g = 0.0;
     float4 b = 0.0;
@@ -319,7 +339,12 @@ void VolumeMerge(uint3 id : SV_DispatchThreadID)
 // The fog is computed on a coarse grid aligned with the camera (froxels) instead of per screen pixel:
 // the cost depends on the grid size, not on the screen resolution, and the screen only reads the result once.
 // (The earlier per-pixel ray march is kept as a memo in Legacy/LedGiLegacyFog.hlsl.)
-Texture2DArray<float4> _FogShadowMaps; // forward distance seen from each panel
+// The shadow maps made smaller for the fog. r: mean forward distance seen from each panel, g: mean of its square.
+// With mip levels, one filtered read tells how much of an area of any size is nearer than a given distance
+// (variance shadow maps), so the shadows in the fog are soft and cost one read each.
+Texture2DArray<float4> _FogShadowMoments;
+SamplerState sampler_trilinear_clamp;
+float4 _FogSoft;          // x: half the light size (m), y: pull-back of the shadow maps' eye (m), z: uv per meter at 1 m, w: size of the moments (pixels)
 Texture3D<float4> _FogSrc;
 RWTexture3D<float4> _FogDst;
 SamplerState sampler_linear_clamp;
@@ -373,6 +398,7 @@ float FogPanelDistance(int panel, float3 positionWS)
     return length(d - onPanel);
 }
 
+float4 _FogFlatMargins[FOG_MAX_PANELS]; // x: how far around a panel's rectangle the read position is moved (m)
 float4 _FogFlatParams;                  // the panels of the shared slot, as in LedGiLighting.hlsl (_LedGiFlat*)
 float4 _FogFlatPlanes[FOG_MAX_PANELS];
 float4 _FogFlatOrigins[FOG_MAX_PANELS];
@@ -414,19 +440,63 @@ float3 FogFlatOffset(float3 positionWS)
         float v = dot(r, _FogFlatAxesY[i].xyz);
         float outside = max(max(-u, u - _FogFlatAxesX[i].w), max(-v, v - _FogFlatAxesY[i].w));
         // the whole rectangle and one cell around it, fading out over the next cell
-        float inside = saturate(2.0 - outside / max(_FogFlatParams.y, 1e-4));
+        float inside = saturate(2.0 - outside / max(_FogFlatMargins[i].x, 1e-4));
         offset += _FogFlatPlanes[i].xyz * ((d < 0.0 ? -1.0 : 1.0) * (depth - abs(d)) * inside);
     }
     return offset;
 }
 
-float FogPanelVisibility(int panel, float3 positionWS)
+// Fraction of the filtered area that is not nearer than distance (one-sided Chebyshev bound).
+float FogMomentVisibility(float2 moments, float distance)
+{
+    float d = distance - moments.x;
+    if (d <= 0.0)
+        return 1.0;
+    float variance = max(moments.y - moments.x * moments.x, 1e-4);
+    // The bound is loose where the area holds very different distances (light would seep into the shadows): its low end is cut off.
+    return saturate((variance / (variance + d * d) - 0.25) / 0.75);
+}
+
+// A panel blocks the light of the other panels: see LedGiPanelUnblocked in LedGiLighting.hlsl.
+float FogPanelUnblocked(int panel, float3 positionWS)
+{
+    float3 source = _FogPanelOrigins[panel].xyz
+        + (_FogPanelAxesX[panel].xyz * _FogPanelAxesX[panel].w + _FogPanelAxesY[panel].xyz * _FogPanelAxesY[panel].w) * 0.5;
+    float halfLight = 0.5 * min(_FogPanelAxesX[panel].w, _FogPanelAxesY[panel].w);
+    float through = 1.0;
+    int count = min((int)_FogSize.w, FOG_MAX_PANELS);
+    for (int i = 0; i < count; i++)
+    {
+        if (i == panel)
+            continue;
+        float3 ax = _FogPanelAxesX[i].xyz, ay = _FogPanelAxesY[i].xyz;
+        float3 n = cross(ax, ay);
+        float ds = dot(n, source - _FogPanelOrigins[i].xyz);
+        float dp = dot(n, positionWS - _FogPanelOrigins[i].xyz);
+        if (ds * dp >= 0.0)
+            continue;
+        float t = ds / (ds - dp);
+        float3 h = lerp(source, positionWS, t) - _FogPanelOrigins[i].xyz;
+        float u = dot(h, ax), v = dot(h, ay);
+        float inside = min(min(u, _FogPanelAxesX[i].w - u), min(v, _FogPanelAxesY[i].w - v));
+        float width = max(halfLight * (1.0 - t), 0.02);
+        through *= 1.0 - saturate(inside / width * 0.5 + 0.5);
+    }
+    return through;
+}
+
+// cell: size of the fog cell at the point (m). The shadow is never filtered over less than that: a shadow edge sharper
+// than the cells would show as steps.
+float FogPanelVisibility(int panel, float3 positionWS, float cell)
 {
     if (panel >= (int)_FogShadow.w)
         return 1.0; // the shared slot: no shadow map, and no single plane
     float front = 1.0;
     if (_FogShadow.y > 0.0)
         front = saturate((dot(_FogPanelPlanes[panel].xyz, positionWS) + _FogPanelPlanes[panel].w) * _FogShadow.y + 1.0);
+    if (front <= 0.0)
+        return 0.0;
+    front *= FogPanelUnblocked(panel, positionWS);
     if (front <= 0.0)
         return 0.0;
     float4 clip = mul(_FogShadowVP[panel], float4(positionWS, 1.0));
@@ -437,8 +507,23 @@ float FogPanelVisibility(int panel, float3 positionWS)
         return front;
     if (_FogAtlas.z > 0.5)
         uv.y = 1.0 - uv.y;
-    float blocker = _FogShadowMaps.SampleLevel(sampler_point_clamp, float3(uv, panel), 0).r;
-    return blocker >= clip.w - _FogShadow.x * 2.0 ? front : 0.0;
+    // A hard test per cell would turn the shadows of thin objects (a truss under a panel) into cells that are either lit
+    // or dark: seen through many cells that is a mottled pattern. The shadow is filtered instead, over the width its
+    // penumbra has for a light of the given size. First a wide read estimates how far the blockers are.
+    float zr = clip.w - _FogShadow.x * 2.0;
+    float halfLight = _FogSoft.x, pullBack = _FogSoft.y;
+    float maxLod = log2(_FogSoft.w);
+    float minLod = log2(max(cell * _FogSoft.z / zr * _FogSoft.w, 2.0));
+    float searchLod = clamp(log2(max(halfLight * _FogSoft.z / zr * 2.0 * _FogSoft.w, 1.0)), minLod, maxLod);
+    float2 wide = _FogShadowMoments.SampleLevel(sampler_trilinear_clamp, float3(uv, panel), searchLod).rg;
+    float lit = FogMomentVisibility(wide, zr);
+    if (lit >= 0.999)
+        return front;
+    // the mean mixes the blockers with what lies at or behind the point: take the latter out
+    float zb = clamp((wide.x - lit * zr) / max(1.0 - lit, 1e-3), pullBack + 0.05, zr);
+    float penumbra = halfLight * (zr - zb) / max(zb - pullBack, 0.05); // half width on the receiver (m)
+    float lod = clamp(log2(max(penumbra * _FogSoft.z / zr * 2.0 * _FogSoft.w, 1.0)), minLod, maxLod);
+    return front * FogMomentVisibility(_FogShadowMoments.SampleLevel(sampler_trilinear_clamp, float3(uv, panel), lod).rg, zr);
 }
 
 // Regular point and spot lights at a point of the fog, as the mean radiance over all directions (the same quantity as
@@ -476,6 +561,9 @@ void FogInject(uint3 id : SV_DispatchThreadID)
         return;
     float2 uv = (id.xy + 0.5) / _FogSize.xy;
     float3 ray = FogRay(uv);
+    // size of this cell: its depth along the ray, or its width if that is larger
+    float cellNear = FogSliceDistance(id.z / _FogSize.z), cellFar = FogSliceDistance((id.z + 1.0) / _FogSize.z);
+    float cell = max((cellFar - cellNear) * length(ray), cellFar * length(FogRay(uv + float2(1.0 / _FogSize.x, 0.0)) - ray));
     // Several positions across the depth of the cell: a cell is much deeper than it is wide, and one position per cell
     // would turn thin light shafts into steps.
     const int taps = 2;
@@ -492,7 +580,7 @@ void FogInject(uint3 id : SV_DispatchThreadID)
         int panels = min(shadowSlots + (_FogFlatParams.x > 0.5 ? 1 : 0), FOG_MAX_PANELS);
         for (int k = 0; k < panels; k++)
         {
-            float vis = FogPanelVisibility(k, p);
+            float vis = FogPanelVisibility(k, p, cell);
             if (vis <= 0.0)
                 continue;
             // The fog also dims the light on its way from the panel, so a far panel lights the fog less than a near one.
@@ -503,12 +591,12 @@ void FogInject(uint3 id : SV_DispatchThreadID)
                 distance = min(distance, FogPanelDistance(j, p));
             vis *= exp(-_FogShadow.z * distance);
             float nx = _FogAtlas.y;
-            float3 q = uvw;
+            float3 q = VolumeWarp(uvw);
             int place = k;
             if (k >= shadowSlots && FogFlatBehind(p))
             {
                 // the shared slot behind one of its panels: its second volume, read on the point's side of the panel
-                q = saturate((p + FogFlatOffset(p) - _FogVolMin.xyz) * _FogVolInvSize.xyz);
+                q = saturate(VolumeWarp((p + FogFlatOffset(p) - _FogVolMin.xyz) * _FogVolInvSize.xyz));
                 place = k + 1;
             }
             float3 a = float3((clamp(q.x, 0.5 / nx, 1.0 - 0.5 / nx) + place) / _FogAtlas.x, q.y, q.z);
@@ -520,6 +608,8 @@ void FogInject(uint3 id : SV_DispatchThreadID)
         if (_FogAtlas.w > 0.5)
         {
             float3 b = (p - _FogBarVolMin.xyz) * _FogBarVolInvSize.xyz;
+            if (_FogBarVolMin.w > 0.5)
+                b = VolumeWarp(b); // baked for the stage's voxel positions
             if (all(b >= 0.0) && all(b <= 1.0))
                 light += float3(_BarR.SampleLevel(sampler_linear_clamp, b, 0).w,
                                 _BarG.SampleLevel(sampler_linear_clamp, b, 0).w,
@@ -558,7 +648,27 @@ void FogIntegrate(uint3 id : SV_DispatchThreadID)
     int slices = (int)_FogSize.z;
     for (int z = 0; z < slices; z++)
     {
-        float4 cell = _FogSrc.Load(int4(id.xy, z, 0));
+        // Each cell is averaged with its neighbors (8 filtered reads at the cell's corners weigh them 1-2-1 along each axis):
+
+        // the edge of a shadow or of a panel's light is sharper than the cells, and unsmoothed it shows as steps.
+
+        float3 center = (float3(id.xy, z) + 0.5) / _FogSize.xyz;
+
+        float3 half = 0.5 / _FogSize.xyz;
+
+        float4 cell = 0.0;
+
+        for (int corner = 0; corner < 8; corner++)
+
+        {
+
+            float3 o = float3(corner & 1, (corner >> 1) & 1, (corner >> 2) & 1) * 2.0 - 1.0;
+
+            cell += _FogSrc.SampleLevel(sampler_linear_clamp, center + o * half, 0);
+
+        }
+
+        cell *= 0.125;
         float d = (FogSliceDistance((z + 1.0) / slices) - FogSliceDistance((float)z / slices)) * metersPerForward;
         float t = exp(-cell.a * d);
         sum += transmittance * cell.rgb * (cell.a > 1e-6 ? (1.0 - t) / cell.a : d);
@@ -602,4 +712,29 @@ void BeamLineTable(uint3 id : SV_DispatchThreadID)
         }
         _BeamTable[uint3(j + 1, id.x, id.y)] = sum * h * 0.5; // a sum is at most 2 (the length of a line), stored as 0 .. 1
     }
+}
+
+// ---- The shadow maps made smaller for the fog ----
+Texture2DArray<float4> _MomentSrc;
+RWTexture2DArray<float2> _MomentDst;
+float4 _MomentParams; // x: source pixels per pixel along one side, y: far distance (where nothing was drawn)
+
+[numthreads(8, 8, 1)]
+void ShadowMoments(uint3 id : SV_DispatchThreadID)
+{
+    uint width, height, slices;
+    _MomentDst.GetDimensions(width, height, slices);
+    if (id.x >= width || id.y >= height)
+        return;
+    int scale = max((int)_MomentParams.x, 1);
+    float2 sum = 0.0;
+    for (int y = 0; y < scale; y++)
+    {
+        for (int x = 0; x < scale; x++)
+        {
+            float d = min(_MomentSrc.Load(int4(id.xy * scale + int2(x, y), id.z, 0)).r, _MomentParams.y);
+            sum += float2(d, d * d);
+        }
+    }
+    _MomentDst[id] = sum / (scale * scale);
 }

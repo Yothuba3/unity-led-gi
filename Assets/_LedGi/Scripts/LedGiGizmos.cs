@@ -158,8 +158,11 @@ public static class LedGiGizmos
         return c;
     }
 
-    public static void DrawVolume(Vector3 min, Vector3 size, Vector3Int res, LedGiGizmoSettings s, Vector3[] voxels, float voxelScale = 1f)
+    public static void DrawVolume(Vector3 min, Vector3 size, Vector3Int res, LedGiGizmoSettings s, Vector3[] voxels, float voxelScale = 1f,
+        LedGiVoxelGrid grid = null)
     {
+        if (grid != null && (!grid.Adaptive || grid.Resolution != res))
+            grid = null; // uniform voxels
         if (res.x <= 0 || res.y <= 0 || res.z <= 0)
             return;
         Gizmos.matrix = Matrix4x4.identity;
@@ -171,7 +174,9 @@ public static class LedGiGizmos
             UnityEditor.Handles.color = BoundsColor;
             UnityEditor.Handles.Label(min + new Vector3(0f, size.y, 0f),
                 "Volume " + res.x + " x " + res.y + " x " + res.z + "  (" + (res.x * res.y * res.z) + " voxels, cell "
-                + cell.x.ToString("0.00") + " x " + cell.y.ToString("0.00") + " x " + cell.z.ToString("0.00") + " m)");
+                + (grid != null
+                    ? CellRange(grid, 0) + " x " + CellRange(grid, 1) + " x " + CellRange(grid, 2)
+                    : cell.x.ToString("0.00") + " x " + cell.y.ToString("0.00") + " x " + cell.z.ToString("0.00")) + " m)");
         }
         if (s.voxels == LedGiGizmoSettings.VoxelMode.Off)
             return;
@@ -186,8 +191,8 @@ public static class LedGiGizmos
         {
             // outline of the displayed layer
             Vector3 layerMin = min, layerSize = size;
-            layerMin[axis] = min[axis] + cell[axis] * index;
-            layerSize[axis] = cell[axis];
+            layerMin[axis] = grid != null ? grid.edges[index][axis] : min[axis] + cell[axis] * index;
+            layerSize[axis] = grid != null ? grid.edges[index + 1][axis] - grid.edges[index][axis] : cell[axis];
             Gizmos.color = new Color(BoundsColor.r, BoundsColor.g, BoundsColor.b, 0.45f);
             Gizmos.DrawWireCube(layerMin + layerSize * 0.5f, layerSize);
         }
@@ -204,12 +209,17 @@ public static class LedGiGizmos
                 {
                     if (slice && axis == 0 && x != index)
                         continue;
-                    Vector3 p = min + new Vector3((x + 0.5f) * cell.x, (y + 0.5f) * cell.y, (z + 0.5f) * cell.z);
+                    Vector3 p = grid != null ? grid.Center(x, y, z) : min + new Vector3((x + 0.5f) * cell.x, (y + 0.5f) * cell.y, (z + 0.5f) * cell.z);
                     Gizmos.color = colored ? Display(voxels[x + y * res.x + z * res.x * res.y] * voxelScale, s.exposure, 0.95f) : VoxelColor;
-                    Gizmos.DrawCube(p, marker);
+                    Gizmos.DrawCube(p, grid != null ? grid.CellSize(x, y, z) * s.voxelSize : marker);
                 }
             }
         }
+    }
+
+    private static string CellRange(LedGiVoxelGrid grid, int axis)
+    {
+        return grid.MinCell[axis].ToString("0.00") + "-" + grid.MaxCell[axis].ToString("0.00");
     }
 
     /// <summary>One LED bar: its axis, the segment boundaries and the current color of each segment (colors may be null).</summary>

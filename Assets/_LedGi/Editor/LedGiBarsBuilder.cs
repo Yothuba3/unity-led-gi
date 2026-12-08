@@ -364,7 +364,7 @@ public static partial class LedGiBuilder
     public static string BakeBars(LedGiBars comp)
     {
         var sw = Stopwatch.StartNew();
-        int nx = comp.volumeResolution.x, ny = comp.volumeResolution.y, nz = comp.volumeResolution.z;
+        int nx = comp.VoxelResolution.x, ny = comp.VoxelResolution.y, nz = comp.VoxelResolution.z;
         int voxels = nx * ny * nz;
         int segments = comp.segmentsPerBar;
         int barTiles = comp.SegmentCount;
@@ -382,6 +382,8 @@ public static partial class LedGiBuilder
         Vector3 insideMax = min + comp.volumeSize - cell * comp.surfaceInsetCells - Vector3.one * 0.02f;
         const int sub = 4; // sub-samples along one segment
         float radius = comp.barRadius;
+        // Added to a stage whose voxels are denser near the panels: the same voxel positions, so the volumes line up.
+        LedGiVoxelGrid grid = comp.StageGrid();
 
         // kind 0: unused (padding of the tile layout), 1: bar segment, 2: screen tile (sampleAxis holds its normal)
         var kind = new byte[tiles];
@@ -435,9 +437,12 @@ public static partial class LedGiBuilder
                 float magnitude = 0f;
                 for (int j = 0; j < 8; j++)
                 {
-                    var p = new Vector3(min.x + (x + 0.25f + 0.5f * (j & 1)) * cell.x,
-                                        min.y + (y + 0.25f + 0.5f * ((j >> 1) & 1)) * cell.y,
-                                        min.z + (z + 0.25f + 0.5f * ((j >> 2) & 1)) * cell.z);
+                    float fx = 0.25f + 0.5f * (j & 1), fy = 0.25f + 0.5f * ((j >> 1) & 1), fz = 0.25f + 0.5f * ((j >> 2) & 1);
+                    var p = grid != null
+                        ? new Vector3(Mathf.Lerp(grid.edges[x].x, grid.edges[x + 1].x, fx),
+                                      Mathf.Lerp(grid.edges[y].y, grid.edges[y + 1].y, fy),
+                                      Mathf.Lerp(grid.edges[z].z, grid.edges[z + 1].z, fz))
+                        : new Vector3(min.x + (x + fx) * cell.x, min.y + (y + fy) * cell.y, min.z + (z + fz) * cell.z);
                     p = Vector3.Max(insideMin, Vector3.Min(insideMax, p));
                     Vector3 fj = Vector3.zero;
                     for (int i = 0; i < sub; i++)
@@ -481,6 +486,7 @@ public static partial class LedGiBuilder
             AssetDatabase.CreateAsset(tex, weightsPath);
         }
         comp.weights = tex;
+        comp.MarkGridBaked();
         sw.Stop();
         return "bake_bars\tvoxels=" + voxels + " (" + nx + "x" + ny + "x" + nz + ")\tsegments=" + barTiles + "\ttiles=" + tiles
              + "\ttexture=" + tex.width + "x" + tex.height

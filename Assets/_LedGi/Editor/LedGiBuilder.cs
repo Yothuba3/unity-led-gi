@@ -203,9 +203,13 @@ public static partial class LedGiBuilder
         public Texture2D existingWeights;     // re-bake: overwrite this asset in place (keeps its GUID and references)
         public Texture3D existingGeometricF;  // re-bake: overwrite this asset in place when the resolution matches
         public bool writeGeometricF = true;
-        // Voxels just behind a panel get that panel's weights mirrored from the front side, so the interpolation
-        // stays correct right up to the panel. The receiver cuts the light behind the panel plane itself.
+        // Voxels behind a panel get that panel's weights mirrored from the front side, so the interpolation stays correct
+        // right up to the panel. The receiver cuts the light behind the panel plane itself. Every voxel behind the panel is
+        // mirrored, not only the nearest ones: a step inside the volume would show as blocks behind the panel in the
+        // merged-volume mode, where the cut is a low-resolution ratio.
         public bool mirrorBehindPanels;
+        // Where the voxels lie. Null: every voxel has the same size.
+        public LedGiVoxelGrid grid;
     }
 
     /// <summary>
@@ -216,7 +220,7 @@ public static partial class LedGiBuilder
     {
         var job = new BakeJob
         {
-            volumeMin = stage.volumeMin, volumeSize = stage.volumeSize, volumeResolution = stage.volumeResolution,
+            volumeMin = stage.volumeMin, volumeSize = stage.volumeSize, volumeResolution = stage.VoxelResolution,
             tilesX = stage.tilesX, tilesY = stage.tilesY, weightColumns = stage.weightColumns, occlusion = false,
             ledOrigins = stage.panels.ConvertAll(p => p.origin).ToArray(),
             ledAxesX = stage.panels.ConvertAll(p => p.axisX).ToArray(),
@@ -225,11 +229,13 @@ public static partial class LedGiBuilder
             existingWeights = stage.weights != null && AssetDatabase.Contains(stage.weights) ? stage.weights : null,
             writeGeometricF = false,
             mirrorBehindPanels = true,
+            grid = stage.Grid,
         };
         Physics.SyncTransforms();
         string info = Bake(job, RebakeSuffix(stage.gameObject));
         Undo.RecordObject(stage, "Re-bake LED GI Weights");
         stage.weights = job.weights;
+        stage.MarkGridBaked();
         EditorUtility.SetDirty(stage);
         AssetDatabase.SaveAssets();
         stage.Rebuild();
@@ -300,7 +306,6 @@ public static partial class LedGiBuilder
         int raysPerVoxel = tiles * raysPerTile;
 
         Vector3 cell = new Vector3(vol.volumeSize.x / nx, vol.volumeSize.y / ny, vol.volumeSize.z / nz);
-        float mirrorLimit = cell.magnitude;
 
         // sample points inside a tile (2x2)
         var samplePos = new Vector3[raysPerVoxel];
@@ -340,7 +345,8 @@ public static partial class LedGiBuilder
                     for (int x = 0; x < nx; x++)
                     {
                         int local = x + y * nx;
-                        Vector3 c = vol.volumeMin + new Vector3((x + 0.5f) * cell.x, (y + 0.5f) * cell.y, (z + 0.5f) * cell.z);
+                        Vector3 c = vol.grid != null ? vol.grid.Center(x, y, z)
+                            : vol.volumeMin + new Vector3((x + 0.5f) * cell.x, (y + 0.5f) * cell.y, (z + 0.5f) * cell.z);
                         centers[local] = c;
                         valid[local + z * sliceVoxels] = !Physics.CheckSphere(c, 0.02f);
                         int baseIndex = local * raysPerVoxel;
@@ -369,7 +375,7 @@ public static partial class LedGiBuilder
                         if (vol.mirrorBehindPanels)
                         {
                             float side = Vector3.Dot(sampleNormal[k], c - vol.ledOrigins[(k % tx) / panelTx]);
-                            if (side < 0f && side > -mirrorLimit)
+                            if (side < 0f)
                             {
                                 from = c - 2f * side * sampleNormal[k];
                                 mirrored = true;
