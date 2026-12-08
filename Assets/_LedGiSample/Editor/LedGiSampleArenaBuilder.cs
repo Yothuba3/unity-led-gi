@@ -37,7 +37,6 @@ public static partial class LedGiSampleBuilder
         stage.patternTime = 1.5f;
         stage.shadowResolution = 4096;
         stage.fogMaxDistance = 150f;
-        stage.fogSteps = 48;
         stage.fogDensity = 0.01f;
 
         // LED panels behind the stage: a 24 x 10 m centre panel and two 10 x 10 m wings turned 30 degrees inwards.

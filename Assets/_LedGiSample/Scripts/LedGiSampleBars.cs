@@ -241,6 +241,7 @@ public sealed class LedGiSampleBars : MonoBehaviour
             cmd.SetComputeIntParam(compute, "_PatternMode", screenPattern);
             cmd.SetComputeFloatParam(compute, "_PatternTime", patternTime);
             cmd.SetComputeVectorParam(compute, "_PatternPixel", Vector4.zero);
+            // 6 is "Black" here: the pattern is multiplied by zero
             cmd.SetComputeVectorParam(compute, "_PatternUv", new Vector4(0f, 1f, screenPattern == 6 ? 1f : 0f, 0f));
             cmd.SetComputeTextureParam(compute, kPattern, "_Dst", video);
             cmd.DispatchCompute(compute, kPattern, (VideoWidth + 7) / 8, (VideoHeight + 7) / 8, 1);

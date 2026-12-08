@@ -25,7 +25,7 @@ public static partial class LedGiSampleBuilder
     /// <summary>
     /// Runs a long job on the next editor update (so the caller returns immediately).
     /// When it finishes, writes the result followed by "# done" to outDir/job_NAME.txt.
-    /// Jobs: build, build_set, build_arena, open_small, open_set, open_arena.
+    /// Jobs: build, build_set, build_arena, build_bars, build_show, open_small, open_set, open_arena, open_show.
     /// </summary>
     public static string Schedule(string job, string outDir)
     {
@@ -40,9 +40,11 @@ public static partial class LedGiSampleBuilder
                 else if (job == "build_set") text = BuildSet();
                 else if (job == "build_arena") text = BuildArena();
                 else if (job == "build_bars") text = BuildBars();
+                else if (job == "build_show") text = BuildShow();
                 else if (job == "open_small") text = OpenScene("LedGiSample");
                 else if (job == "open_set") text = OpenScene("LedGiSampleSet");
                 else if (job == "open_arena") text = OpenScene("LedGiSampleArena");
+                else if (job == "open_show") text = OpenScene("LedGiSampleShow");
                 else text = (ExtraJobs != null ? ExtraJobs(job, outDir) : null) ?? "unknown job";
             }
             catch (Exception e)
