@@ -230,14 +230,52 @@ LedGiLight LedGiSamplePanelsMasked(float3 positionWS, float3 N, float3 R, float 
     return o;
 }
 
+// Smooth (cubic B-spline) read of a volume with 8 linear taps. A linear read shows the cells as creases where the
+// light changes a lot inside one cell, e.g. on a ceiling right next to an LED bar.
+float _LedGiVolumeSmooth; // 1: use the smooth read for the merged volume and the bar volume
+
+float4 LedGiSampleVolumeSmooth(TEXTURE3D_PARAM(tex, smp), float3 uvw)
+{
+    float3 size;
+    tex.GetDimensions(size.x, size.y, size.z);
+    float3 t = uvw * size - 0.5;
+    float3 f = frac(t);
+    float3 i = floor(t);
+    float3 f2 = f * f, f3 = f2 * f;
+    float3 w0 = (1.0 - 3.0 * f + 3.0 * f2 - f3) / 6.0;
+    float3 w1 = (4.0 - 6.0 * f2 + 3.0 * f3) / 6.0;
+    float3 w3 = f3 / 6.0;
+    float3 w2 = 1.0 - w0 - w1 - w3;
+    float3 g0 = w0 + w1, g1 = w2 + w3;
+    float3 h0 = (i - 0.5 + w1 / g0) / size;
+    float3 h1 = (i + 1.5 + w3 / g1) / size;
+    float4 r = 0.0;
+    for (int k = 0; k < 8; k++)
+    {
+        bool3 hi = bool3((k & 1) != 0, (k & 2) != 0, (k & 4) != 0);
+        float3 w = float3(hi.x ? g1.x : g0.x, hi.y ? g1.y : g0.y, hi.z ? g1.z : g0.z);
+        float3 c = float3(hi.x ? h1.x : h0.x, hi.y ? h1.y : h0.y, hi.z ? h1.z : h0.z);
+        r += w.x * w.y * w.z * SAMPLE_TEXTURE3D_LOD(tex, smp, c, 0);
+    }
+    return r;
+}
+
+float4 LedGiSampleVolume(TEXTURE3D_PARAM(tex, smp), float3 uvw)
+{
+    [branch]
+    if (_LedGiVolumeSmooth > 0.5)
+        return LedGiSampleVolumeSmooth(TEXTURE3D_ARGS(tex, smp), uvw);
+    return SAMPLE_TEXTURE3D_LOD(tex, smp, uvw, 0);
+}
+
 // Mode 8: three reads of the merged volume, whatever the panel count, times the screen-space ratio.
 // The mask holds (light with shadows) / (light without shadows) per color channel, computed at low resolution.
 LedGiLight LedGiSampleMergedRatio(float3 positionWS, float3 N, float3 R, float perceptualRoughness)
 {
     float3 uvw = LedGiVolumeUVW(positionWS, N);
-    float4 shR = SAMPLE_TEXTURE3D_LOD(_LedGiMergedShR, ledgi_linear_clamp_sampler, uvw, 0);
-    float4 shG = SAMPLE_TEXTURE3D_LOD(_LedGiMergedShG, ledgi_linear_clamp_sampler, uvw, 0);
-    float4 shB = SAMPLE_TEXTURE3D_LOD(_LedGiMergedShB, ledgi_linear_clamp_sampler, uvw, 0);
+    float4 shR = LedGiSampleVolume(TEXTURE3D_ARGS(_LedGiMergedShR, ledgi_linear_clamp_sampler), uvw);
+    float4 shG = LedGiSampleVolume(TEXTURE3D_ARGS(_LedGiMergedShG, ledgi_linear_clamp_sampler), uvw);
+    float4 shB = LedGiSampleVolume(TEXTURE3D_ARGS(_LedGiMergedShB, ledgi_linear_clamp_sampler), uvw);
     float4 cs = TransformWorldToHClip(positionWS);
     float2 suv = cs.xy / cs.w * 0.5 + 0.5;
     if (_ProjectionParams.x < 0.0)
@@ -262,9 +300,9 @@ float4 _LedGiBarParams;      // x: 1 while a bar volume is active, y: offset alo
 LedGiLight LedGiSampleBars(float3 positionWS, float3 N, float3 R, float perceptualRoughness)
 {
     float3 uvw = (positionWS + N * _LedGiBarParams.y - _LedGiBarVolMin.xyz) * _LedGiBarVolInvSize.xyz;
-    float4 shR = SAMPLE_TEXTURE3D_LOD(_LedGiBarShR, ledgi_linear_clamp_sampler, uvw, 0);
-    float4 shG = SAMPLE_TEXTURE3D_LOD(_LedGiBarShG, ledgi_linear_clamp_sampler, uvw, 0);
-    float4 shB = SAMPLE_TEXTURE3D_LOD(_LedGiBarShB, ledgi_linear_clamp_sampler, uvw, 0);
+    float4 shR = LedGiSampleVolume(TEXTURE3D_ARGS(_LedGiBarShR, ledgi_linear_clamp_sampler), uvw);
+    float4 shG = LedGiSampleVolume(TEXTURE3D_ARGS(_LedGiBarShG, ledgi_linear_clamp_sampler), uvw);
+    float4 shB = LedGiSampleVolume(TEXTURE3D_ARGS(_LedGiBarShB, ledgi_linear_clamp_sampler), uvw);
 
     LedGiLight o;
     o.diffuse = float3(LedGiEvalL1(shR, N, 1.0), LedGiEvalL1(shG, N, 1.0), LedGiEvalL1(shB, N, 1.0));

@@ -67,6 +67,8 @@ public sealed class LedGiSampleStage : MonoBehaviour
     public float intensity = 3f;
     [Tooltip("Offset along the surface normal when sampling the volume (in voxels). Reduces light leaking through thin walls.")]
     public float normalBias = 0.3f;
+    [Tooltip("Read the light volume with a smooth (cubic) filter instead of a linear one. Hides the cell-shaped creases next to LED bars. Costs 8 reads instead of 1 per volume.")]
+    public bool smoothVolume = true;
     [Tooltip("How surfaces evaluate the LED light (the fog is not affected).\n\n7: Per-Panel Volumes + Screen-Space Shadow Mask. Each panel's volume is read and multiplied by that panel's visible fraction from a low-resolution mask (the first three panels are shadowed).\n8: Merged Volume + Screen-Space Shadow Ratio. One merged volume (LED bars included) is read and multiplied by a low-resolution ratio of shadowed to unshadowed light (every panel is shadowed).\n\nThe other modes this sample used to have are kept as a memo in Legacy/LedGiSampleLegacyModes.hlsl.")]
     public int debugMode = 7;
 
@@ -100,6 +102,8 @@ public sealed class LedGiSampleStage : MonoBehaviour
     public bool autoShadowMask = true;
     [Tooltip("Resolution divisor of the screen-space shadow mask.")]
     public int shadowMaskDownscale = 2;
+    [Tooltip("Blur rounds applied to the screen-space shadow mask. Each round doubles the reach, so the grain of the shadow sampling is smoothed out; shadow edges get a little softer.")]
+    [Range(1, 3)] public int shadowMaskBlurRounds = 2;
     [Tooltip("Flip the automatically rendered screen-space passes (shadow mask and fog) vertically (platform dependent).")]
     public bool shadowMaskFlipY;
 
@@ -558,6 +562,7 @@ public sealed class LedGiSampleStage : MonoBehaviour
         Shader.SetGlobalVector("_LedGiVolInvSize",
             new Vector4(1f / volumeSize.x, 1f / volumeSize.y, 1f / volumeSize.z, 0f));
         Shader.SetGlobalVector("_LedGiParams", new Vector4(intensity, normalBias, debugMode, 0f));
+        Shader.SetGlobalFloat("_LedGiVolumeSmooth", smoothVolume ? 1f : 0f);
         Shader.SetGlobalVector("_LedGiAtlasParams", new Vector4(PanelSlots, volumeResolution.x, shadowFlipY ? 1f : 0f, mergedHasBars ? 1f : 0f));
         if (mergedR != null)
         {
@@ -735,7 +740,7 @@ public sealed class LedGiSampleStage : MonoBehaviour
             c.ClearRenderTarget(true, true, new Color(1e5f, 0f, 0f, 0f));
             c.SetViewProjectionMatrices(cam.worldToCameraMatrix, cam.projectionMatrix);
             foreach (Renderer r in casters)
-                c.DrawRenderer(r, depthMaterial, 0, 0);
+                c.DrawRenderer(r, depthMaterial, 0, 1);
             depth = fogDepth;
         }
 
@@ -1014,7 +1019,7 @@ public sealed class LedGiSampleStage : MonoBehaviour
             c.ClearRenderTarget(true, true, new Color(1e5f, 0f, 0f, 0f));
             c.SetViewProjectionMatrices(cam.worldToCameraMatrix, cam.projectionMatrix);
             foreach (Renderer r in casters)
-                c.DrawRenderer(r, depthMaterial, 0, 0);
+                c.DrawRenderer(r, depthMaterial, 0, 1);
         }
 
         cam.CalculateFrustumCorners(new Rect(0f, 0f, 1f, 1f), 1f, Camera.MonoOrStereoscopicEye.Mono, frustumCorners);
@@ -1030,14 +1035,20 @@ public sealed class LedGiSampleStage : MonoBehaviour
         // Mask: visible fraction of each panel (mode 7). Ratio: ratio of shadowed to unshadowed light (mode 8)
         c.SetGlobalVector("_LedGiMaskDepthSize", new Vector4(maskDepth.width, maskDepth.height, 1f / maskDepth.width, 1f / maskDepth.height));
         c.DrawProcedural(Matrix4x4.identity, fogMaterial, debugMode == 8 ? RatioPass : MaskPass, MeshTopology.Triangles, 3, 1);
-        c.SetGlobalTexture("_LedGiFogSource", maskA);
-        c.SetGlobalVector("_LedGiFogTexel", new Vector4(1f / maskA.width, 0f, 0f, 0f));
-        c.SetRenderTarget(maskB);
-        c.DrawProcedural(Matrix4x4.identity, fogMaterial, BlurPass, MeshTopology.Triangles, 3, 1);
-        c.SetGlobalTexture("_LedGiFogSource", maskB);
-        c.SetGlobalVector("_LedGiFogTexel", new Vector4(0f, 1f / maskA.height, 0f, 0f));
-        c.SetRenderTarget(maskA);
-        c.DrawProcedural(Matrix4x4.identity, fogMaterial, BlurPass, MeshTopology.Triangles, 3, 1);
+        // Each round reads twice as far as the one before (the same 5 taps), so a few rounds cover a wide area cheaply.
+        int rounds = Mathf.Clamp(shadowMaskBlurRounds, 1, 3);
+        for (int round = 0; round < rounds; round++)
+        {
+            float step = 1 << round;
+            c.SetGlobalTexture("_LedGiFogSource", maskA);
+            c.SetGlobalVector("_LedGiFogTexel", new Vector4(step / maskA.width, 0f, 0f, 0f));
+            c.SetRenderTarget(maskB);
+            c.DrawProcedural(Matrix4x4.identity, fogMaterial, BlurPass, MeshTopology.Triangles, 3, 1);
+            c.SetGlobalTexture("_LedGiFogSource", maskB);
+            c.SetGlobalVector("_LedGiFogTexel", new Vector4(0f, step / maskA.height, 0f, 0f));
+            c.SetRenderTarget(maskA);
+            c.DrawProcedural(Matrix4x4.identity, fogMaterial, BlurPass, MeshTopology.Triangles, 3, 1);
+        }
         c.SetGlobalTexture("_LedGiShadowMask", maskA);
         c.SetGlobalVector("_LedGiShadowMaskSize", new Vector4(maskA.width, maskA.height, 1f / maskA.width, 1f / maskA.height));
     }

@@ -252,6 +252,7 @@ public sealed class LedGiSampleStageEditor : Editor
                 EditorGUILayout.HelpBox("Auto Shadow Mask is off, so the mask must be rendered by calling LedGiSampleStage.RenderShadowMask before each camera.", MessageType.Info);
             EditorGUILayout.PropertyField(P("intensity"));
             EditorGUILayout.PropertyField(P("normalBias"));
+            EditorGUILayout.PropertyField(P("smoothVolume"));
         }
 
         if (LedGiSampleInspectorUI.Section("stage.shadows", "Shadows"))
@@ -278,6 +279,7 @@ public sealed class LedGiSampleStageEditor : Editor
                 EditorGUILayout.LabelField("Screen-Space Mask", EditorStyles.miniBoldLabel);
                 EditorGUILayout.PropertyField(P("autoShadowMask"), new GUIContent("Auto Render", P("autoShadowMask").tooltip));
                 EditorGUILayout.IntSlider(P("shadowMaskDownscale"), 1, 4, new GUIContent("Downscale", P("shadowMaskDownscale").tooltip));
+                EditorGUILayout.PropertyField(P("shadowMaskBlurRounds"), new GUIContent("Blur Rounds", P("shadowMaskBlurRounds").tooltip));
                 EditorGUILayout.PropertyField(P("shadowMaskFlipY"), new GUIContent("Flip Y", P("shadowMaskFlipY").tooltip));
             }
         }
