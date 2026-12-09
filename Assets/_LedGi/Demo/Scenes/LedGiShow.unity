@@ -805,6 +805,7 @@ MonoBehaviour:
   weights: {fileID: 2800000, guid: 465f6de34f2d1e04b8950e4ac00a276f, type: 2}
   weightColumns: 8
   panelsFollowRenderers: 1
+  movingPanelDetail: 0.35
   volumeMin: {x: -35, y: 0, z: -50}
   volumeSize: {x: 70, y: 22, z: 100}
   volumeResolution: {x: 35, y: 10, z: 40}
@@ -820,6 +821,7 @@ MonoBehaviour:
     renderer: {fileID: 551601574}
     brightness: 1
     castShadows: 1
+    direct: 0
     shadowResolution: 0
     voxelDetail: 1
     axisZ: {x: 0, y: 0, z: 0}
@@ -839,6 +841,7 @@ MonoBehaviour:
     renderer: {fileID: 849763767}
     brightness: 1
     castShadows: 1
+    direct: 0
     shadowResolution: 0
     voxelDetail: 1
     axisZ: {x: 0, y: 0, z: 0}
@@ -858,6 +861,7 @@ MonoBehaviour:
     renderer: {fileID: 1307320912}
     brightness: 1
     castShadows: 1
+    direct: 0
     shadowResolution: 0
     voxelDetail: 1
     axisZ: {x: 0, y: 0, z: 0}
@@ -877,6 +881,7 @@ MonoBehaviour:
     renderer: {fileID: 1217042291}
     brightness: 1
     castShadows: 1
+    direct: 0
     shadowResolution: 0
     voxelDetail: 1
     axisZ: {x: 0, y: 0, z: 0}
@@ -896,121 +901,8 @@ MonoBehaviour:
     renderer: {fileID: 390111886}
     brightness: 1
     castShadows: 1
+    direct: 0
     shadowResolution: 0
-    voxelDetail: 1
-    axisZ: {x: 0, y: 0, z: 0}
-    meshFit: 1
-    meshOrigin: {x: -0.5, y: -0.5, z: -3.0616168e-17}
-    meshAxisX: {x: 1, y: 0, z: 0}
-    meshAxisY: {x: 0, y: 1, z: 6.1232336e-17}
-    meshAxisZ: {x: 0, y: 0, z: 0}
-    meshFacing: -1
-    curved: 0
-    samplePositions: []
-    sampleAreas: []
-  - origin: {x: -23.2, y: 11.525526, z: 3.0324373}
-    axisX: {x: 6.4, y: 0, z: 0}
-    axisY: {x: 0, y: 2.9489474, z: -2.064875}
-    normal: {x: 0, y: -0.57357633, z: -0.81915206}
-    renderer: {fileID: 824426037}
-    brightness: 1
-    castShadows: 0
-    shadowResolution: 1024
-    voxelDetail: 1
-    axisZ: {x: 0, y: 0, z: 0}
-    meshFit: 1
-    meshOrigin: {x: -0.5, y: -0.5, z: -3.0616168e-17}
-    meshAxisX: {x: 1, y: 0, z: 0}
-    meshAxisY: {x: 0, y: 1, z: 6.1232336e-17}
-    meshAxisZ: {x: 0, y: 0, z: 0}
-    meshFacing: -1
-    curved: 0
-    samplePositions: []
-    sampleAreas: []
-  - origin: {x: -15.2, y: 9.618874, z: 3.327099}
-    axisX: {x: 6.4, y: 0, z: 0}
-    axisY: {x: 0, y: 2.4321246, z: -2.6541982}
-    normal: {x: 0, y: -0.7372773, z: -0.6755903}
-    renderer: {fileID: 1937126042}
-    brightness: 1
-    castShadows: 0
-    shadowResolution: 1024
-    voxelDetail: 1
-    axisZ: {x: 0, y: 0, z: 0}
-    meshFit: 1
-    meshOrigin: {x: -0.5, y: -0.5, z: -3.0616168e-17}
-    meshAxisX: {x: 1, y: 0, z: 0}
-    meshAxisY: {x: 0, y: 1, z: 6.1232336e-17}
-    meshAxisZ: {x: 0, y: 0, z: 0}
-    meshFacing: -1
-    curved: 0
-    samplePositions: []
-    sampleAreas: []
-  - origin: {x: -7.2, y: 10.293666, z: 3.7166905}
-    axisX: {x: 6.4, y: 0, z: 0}
-    axisY: {x: 0, y: 1.0825405, z: -3.4333808}
-    normal: {x: 0, y: -0.953717, z: -0.3007057}
-    renderer: {fileID: 2017937382}
-    brightness: 1
-    castShadows: 0
-    shadowResolution: 1024
-    voxelDetail: 1
-    axisZ: {x: 0, y: 0, z: 0}
-    meshFit: 1
-    meshOrigin: {x: -0.5, y: -0.5, z: -3.0616168e-17}
-    meshAxisX: {x: 1, y: 0, z: 0}
-    meshAxisY: {x: 0, y: 1, z: 6.1232336e-17}
-    meshAxisZ: {x: 0, y: 0, z: 0}
-    meshFacing: -1
-    curved: 0
-    samplePositions: []
-    sampleAreas: []
-  - origin: {x: 0.79999995, y: 12.84312, z: 3.7931504}
-    axisX: {x: 6.4, y: 0, z: 0}
-    axisY: {x: 0, y: 0.31376052, z: -3.5863008}
-    normal: {x: 0, y: -0.9961947, z: -0.08715571}
-    renderer: {fileID: 317873296}
-    brightness: 1
-    castShadows: 0
-    shadowResolution: 1024
-    voxelDetail: 1
-    axisZ: {x: 0, y: 0, z: 0}
-    meshFit: 1
-    meshOrigin: {x: -0.5, y: -0.5, z: -3.0616168e-17}
-    meshAxisX: {x: 1, y: 0, z: 0}
-    meshAxisY: {x: 0, y: 1, z: 6.1232336e-17}
-    meshAxisZ: {x: 0, y: 0, z: 0}
-    meshFacing: -1
-    curved: 0
-    samplePositions: []
-    sampleAreas: []
-  - origin: {x: 8.8, y: 14.623794, z: 3.7166905}
-    axisX: {x: 6.4, y: 0, z: 0}
-    axisY: {x: 0, y: 1.0825405, z: -3.4333813}
-    normal: {x: 0, y: -0.953717, z: -0.3007057}
-    renderer: {fileID: 238654930}
-    brightness: 1
-    castShadows: 0
-    shadowResolution: 1024
-    voxelDetail: 1
-    axisZ: {x: 0, y: 0, z: 0}
-    meshFit: 1
-    meshOrigin: {x: -0.5, y: -0.5, z: -3.0616168e-17}
-    meshAxisX: {x: 1, y: 0, z: 0}
-    meshAxisY: {x: 0, y: 1, z: 6.1232336e-17}
-    meshAxisZ: {x: 0, y: 0, z: 0}
-    meshFacing: -1
-    curved: 0
-    samplePositions: []
-    sampleAreas: []
-  - origin: {x: 16.8, y: 13.949001, z: 3.327099}
-    axisX: {x: 6.4, y: 0, z: 0}
-    axisY: {x: 0, y: 2.4321246, z: -2.6541982}
-    normal: {x: 0, y: -0.7372773, z: -0.6755903}
-    renderer: {fileID: 1413210166}
-    brightness: 1
-    castShadows: 0
-    shadowResolution: 1024
     voxelDetail: 1
     axisZ: {x: 0, y: 0, z: 0}
     meshFit: 1
@@ -1029,6 +921,7 @@ MonoBehaviour:
     renderer: {fileID: 662380718}
     brightness: 1
     castShadows: 0
+    direct: 0
     shadowResolution: 0
     voxelDetail: 1
     axisZ: {x: 0, y: 0, z: 9.5581}
@@ -1720,6 +1613,7 @@ MonoBehaviour:
     renderer: {fileID: 1912597873}
     brightness: 1
     castShadows: 1
+    direct: 0
     shadowResolution: 1024
     voxelDetail: 1
     axisZ: {x: 0, y: 0, z: 0}
@@ -2411,6 +2305,7 @@ MonoBehaviour:
     renderer: {fileID: 718012765}
     brightness: 1
     castShadows: 0
+    direct: 0
     shadowResolution: 0
     voxelDetail: 1
     axisZ: {x: 0.1665718, y: -0.1355657, z: 4.494872}
@@ -3095,16 +2990,17 @@ MonoBehaviour:
     - {x: -0.005235763, y: 0, z: -0.0033758054}
     - {x: -0.004941694, y: 0, z: -0.0037918936}
     - {x: -0.005235763, y: 0, z: -0.0033758054}
-  - origin: {x: 15.932683, y: 5.8109207, z: -26.884338}
-    axisX: {x: -27.786793, y: 1.9390244, z: -2.8521028}
-    axisY: {x: -0.76452214, y: -1.5006509, z: 6.428176}
-    normal: {x: 0.043986924, y: 0.97170293, z: 0.23207441}
+  - origin: {x: -9.636495, y: 2.8937578, z: -33.56143}
+    axisX: {x: 24.797615, y: 0.38105887, z: 12.997429}
+    axisY: {x: -2.3162239, y: 4.5186205, z: 4.286615}
+    normal: {x: -0.30686766, y: -0.7330963, z: 0.60696137}
     renderer: {fileID: 1284708417}
     brightness: 1
     castShadows: 0
+    direct: 0
     shadowResolution: 0
     voxelDetail: 1
-    axisZ: {x: 0.36810774, y: 8.131766, z: 1.9421315}
+    axisZ: {x: -2.5680442, y: -6.134969, z: 5.0794}
     meshFit: 1
     meshOrigin: {x: -14, y: -3.5332289, z: 0.29076266}
     meshAxisX: {x: 28, y: 0, z: 0}
@@ -3786,6 +3682,86 @@ MonoBehaviour:
     - {x: 0.10210936, y: -0.27586317, z: 0.06812462}
     - {x: -0.08314741, y: -0.24150231, z: 0.20284103}
     - {x: 0.07939421, y: -0.2879145, z: 0.084003694}
+  - origin: {x: -23.2, y: 11.525526, z: 3.0324373}
+    axisX: {x: 6.4, y: 0, z: 0}
+    axisY: {x: 0, y: 2.9489474, z: -2.064875}
+    normal: {x: 0, y: -0.57357633, z: -0.81915206}
+    renderer: {fileID: 824426037}
+    brightness: 1
+    castShadows: 0
+    direct: 1
+    shadowResolution: 1024
+    voxelDetail: 1
+    axisZ: {x: 0, y: 0, z: 0}
+    meshFit: 1
+    meshOrigin: {x: -0.5, y: -0.5, z: -3.0616168e-17}
+    meshAxisX: {x: 1, y: 0, z: 0}
+    meshAxisY: {x: 0, y: 1, z: 6.1232336e-17}
+    meshAxisZ: {x: 0, y: 0, z: 0}
+    meshFacing: -1
+    curved: 0
+    samplePositions: []
+    sampleAreas: []
+  - origin: {x: -15.2, y: 9.618874, z: 3.327099}
+    axisX: {x: 6.4, y: 0, z: 0}
+    axisY: {x: 0, y: 2.4321246, z: -2.6541982}
+    normal: {x: 0, y: -0.7372773, z: -0.6755903}
+    renderer: {fileID: 1937126042}
+    brightness: 1
+    castShadows: 0
+    direct: 1
+    shadowResolution: 1024
+    voxelDetail: 1
+    axisZ: {x: 0, y: 0, z: 0}
+    meshFit: 1
+    meshOrigin: {x: -0.5, y: -0.5, z: -3.0616168e-17}
+    meshAxisX: {x: 1, y: 0, z: 0}
+    meshAxisY: {x: 0, y: 1, z: 6.1232336e-17}
+    meshAxisZ: {x: 0, y: 0, z: 0}
+    meshFacing: -1
+    curved: 0
+    samplePositions: []
+    sampleAreas: []
+  - origin: {x: -7.2, y: 10.293666, z: 3.7166905}
+    axisX: {x: 6.4, y: 0, z: 0}
+    axisY: {x: 0, y: 1.0825405, z: -3.4333808}
+    normal: {x: 0, y: -0.953717, z: -0.3007057}
+    renderer: {fileID: 2017937382}
+    brightness: 1
+    castShadows: 0
+    direct: 1
+    shadowResolution: 1024
+    voxelDetail: 1
+    axisZ: {x: 0, y: 0, z: 0}
+    meshFit: 1
+    meshOrigin: {x: -0.5, y: -0.5, z: -3.0616168e-17}
+    meshAxisX: {x: 1, y: 0, z: 0}
+    meshAxisY: {x: 0, y: 1, z: 6.1232336e-17}
+    meshAxisZ: {x: 0, y: 0, z: 0}
+    meshFacing: -1
+    curved: 0
+    samplePositions: []
+    sampleAreas: []
+  - origin: {x: 0.79999995, y: 12.84312, z: 3.7931504}
+    axisX: {x: 6.4, y: 0, z: 0}
+    axisY: {x: 0, y: 0.31376052, z: -3.5863008}
+    normal: {x: 0, y: -0.9961947, z: -0.08715571}
+    renderer: {fileID: 317873296}
+    brightness: 1
+    castShadows: 0
+    direct: 1
+    shadowResolution: 1024
+    voxelDetail: 1
+    axisZ: {x: 0, y: 0, z: 0}
+    meshFit: 1
+    meshOrigin: {x: -0.5, y: -0.5, z: -3.0616168e-17}
+    meshAxisX: {x: 1, y: 0, z: 0}
+    meshAxisY: {x: 0, y: 1, z: 6.1232336e-17}
+    meshAxisZ: {x: 0, y: 0, z: 0}
+    meshFacing: -1
+    curved: 0
+    samplePositions: []
+    sampleAreas: []
   tilesX: 12
   tilesY: 7
   patternMode: 6
@@ -3812,7 +3788,7 @@ MonoBehaviour:
   shadowMaskDownscale: 2
   shadowMaskBlurRounds: 2
   shadowMaskFlipY: 0
-  fog: 1
+  fog: 0
   fogFroxelResolution: {x: 160, y: 90, z: 96}
   fogDensity: 0.012
   fogAttenuatesLight: 1
@@ -4875,7 +4851,7 @@ Transform:
   m_PrefabAsset: {fileID: 0}
   m_GameObject: {fileID: 662380716}
   serializedVersion: 2
-  m_LocalRotation: {x: 0, y: 0, z: 0, w: 1}
+  m_LocalRotation: {x: -0, y: -0, z: -0, w: 1}
   m_LocalPosition: {x: -0.78, y: 5.65, z: 2.97}
   m_LocalScale: {x: 9.5581, y: 2.86743, z: 9.5581}
   m_ConstrainProportionsScale: 0
@@ -6622,7 +6598,7 @@ MonoBehaviour:
   m_PrefabInstance: {fileID: 0}
   m_PrefabAsset: {fileID: 0}
   m_GameObject: {fileID: 1168846726}
-  m_Enabled: 1
+  m_Enabled: 0
   m_EditorHideFlags: 0
   m_Script: {fileID: 11500000, guid: 9dafb543c0996644fa285bc820ed1cd0, type: 3}
   m_Name: 
@@ -6641,8 +6617,8 @@ MonoBehaviour:
   - {fileID: 282390554}
   - {fileID: 278873170}
   shotCamera: {fileID: 2068089399}
-  onlyThesePanels: 1
-  barsBrightness: 0.1
+  onlyThesePanels: 0
+  barsBrightness: 1
   lightsBrightness: 0.15
   pattern: 6
   patternTime: 4.05
@@ -7098,13 +7074,13 @@ Transform:
   m_PrefabAsset: {fileID: 0}
   m_GameObject: {fileID: 1284708415}
   serializedVersion: 2
-  m_LocalRotation: {x: -0.018486055, y: 0.6193715, z: 0.7826696, w: 0.05886925}
+  m_LocalRotation: {x: -0.38687173, y: 0.21644759, z: -0.10166563, w: -0.89058685}
   m_LocalPosition: {x: 1.62, y: 5.7, z: -24.96}
   m_LocalScale: {x: 1, y: 1, z: 1}
   m_ConstrainProportionsScale: 0
   m_Children: []
   m_Father: {fileID: 351107849}
-  m_LocalEulerAnglesHint: {x: -436.337, y: -1069.268, z: -1277.048}
+  m_LocalEulerAnglesHint: {x: -312.853, y: -1106.82, z: -358.853}
 --- !u!23 &1284708417
 MeshRenderer:
   m_ObjectHideFlags: 0
