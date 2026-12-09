@@ -299,7 +299,7 @@ public sealed class LedGiStageEditor : Editor
     private static readonly GUIContent BrightnessLabel = new GUIContent("Brightness", "Brightness of this panel's image (0 to 1).");
     private static readonly GUIContent VoxelDetailLabel = new GUIContent("Voxel Detail", "Voxel Layout = Denser Near Panels: how much the voxels shrink near this panel (0: not at all, 1: by the full Density Near Panels). Changing it requires re-baking the weights.");
     private static readonly GUIContent RemoveLabel = new GUIContent("-", "Remove this panel from the stage (the renderer stays in the scene).");
-    private static readonly GUIContent ImageLabel = new GUIContent("Image", "Image shown on this panel: a texture, or a render texture that something else draws into (a Video Player, a camera). None: the test pattern.");
+    private static readonly GUIContent ImageLabel = new GUIContent("Image", "Image shown on this panel: a texture, or a render texture that something else draws into (a Video Player, a camera). None: the main texture of the panel's material, or the test pattern if there is none.");
     private const string RendererTip = "Renderer that shows the panel's image. With Setup > Panels Follow Renderers the panel is wherever this renderer is.";
     private const string ShapeTip = "Read from the renderer's mesh (its UVs 0 to 1 are the image). Rectangle: a quad. Flat Mesh: a flat mesh that is not a plain rectangle; only the part it covers gives light. Curved: a mesh that is not flat (a bent wall, a ring, a dome); it lights from its surface and casts no shadows.";
     private const string MapSizeTip = "Resolution of this panel's shadow map. Stage: the resolution in Shadows > Shadow Maps. Drawing the maps is the main cost of a panel that casts shadows, so a small panel can use a smaller one.";
@@ -398,12 +398,19 @@ public sealed class LedGiStageEditor : Editor
                     EditorGUILayout.PropertyField(image, GUIContent.none, GUILayout.MinWidth(80f));
                     Tip(ImageLabel.tooltip);
                     var texture = image.objectReferenceValue as Texture;
+                    bool fromMaterial = texture == null;
+                    if (fromMaterial)
+                        texture = stage.GetPanelSourceImage(i);
                     if (texture == null)
                         GUILayout.Label("Test pattern", rowMiniLabel, GUILayout.Width(78f));
                     else if (texture.dimension != UnityEngine.Rendering.TextureDimension.Tex2D)
                         GUILayout.Label(new GUIContent("Not 2D", "Only 2D textures and render textures can be shown. The panel stays black."), rowMiniLabel, GUILayout.Width(78f));
                     else
-                        GUILayout.Label(texture.width + " x " + texture.height, rowMiniLabel, GUILayout.Width(78f));
+                    {
+                        string size = texture.width + " x " + texture.height;
+                        GUILayout.Label(new GUIContent((fromMaterial ? "Mat " : "") + size,
+                            fromMaterial ? "Material image: " + size : size), rowMiniLabel, GUILayout.Width(78f));
+                    }
                 }
                 if (adaptive)
                 {
@@ -534,7 +541,7 @@ public sealed class LedGiStageEditor : Editor
 
         if (LedGiInspectorUI.Section("stage.pattern", "Pattern"))
         {
-            EditorGUILayout.HelpBox("The test image of the panels that have no Image of their own (Panels).", MessageType.None);
+            EditorGUILayout.HelpBox("The test image of the panels that have no Image (Panels) and no main texture on their material.", MessageType.None);
             LedGiInspectorUI.Popup(P("patternMode"), "Pattern", LedGiInspectorUI.PatternNames, LedGiInspectorUI.StagePatternValues);
             LedGiInspectorUI.Field(P("patternTime"), "Time");
             LedGiInspectorUI.Field(P("animate"), "Animate In Play Mode");

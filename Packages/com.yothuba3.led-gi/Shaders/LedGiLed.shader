@@ -4,6 +4,7 @@ Shader "LedGi/Led"
     // gives light from its front only).
     Properties
     {
+        [MainTexture] _BaseMap ("Image", 2D) = "black" {}
         _Gain ("Display Gain", Range(0, 4)) = 1
         _BackColor ("Back Color", Color) = (0.01, 0.01, 0.012, 1)
     }
@@ -16,13 +17,14 @@ Shader "LedGi/Led"
         #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Core.hlsl"
 
         CBUFFER_START(UnityPerMaterial)
+            float4 _BaseMap_ST;
             float _Gain;
             float4 _BackColor;
         CBUFFER_END
 
-        // Set by the stage for each panel: the panel's own image, or the target the test pattern is drawn into.
-        TEXTURE2D(_LedGiVideo);
-        SamplerState ledgi_linear_clamp_sampler;
+        // The material image, overridden by the stage for a panel image or the test pattern.
+        TEXTURE2D(_BaseMap);
+        SAMPLER(sampler_BaseMap);
         float _LedGiVideoDim; // 1 - brightness of the panel (0 for the test pattern, which is dimmed where it is drawn)
 
         struct Attributes
@@ -41,7 +43,7 @@ Shader "LedGi/Led"
         {
             Varyings o;
             o.positionCS = TransformObjectToHClip(input.positionOS.xyz);
-            o.uv = input.uv;
+            o.uv = input.uv * _BaseMap_ST.xy + _BaseMap_ST.zw;
             return o;
         }
         ENDHLSL
@@ -62,7 +64,7 @@ Shader "LedGi/Led"
             {
                 if (!front)
                     return half4(_BackColor.rgb, 1.0);
-                float3 c = SAMPLE_TEXTURE2D(_LedGiVideo, ledgi_linear_clamp_sampler, input.uv).rgb;
+                float3 c = SAMPLE_TEXTURE2D(_BaseMap, sampler_BaseMap, input.uv).rgb;
                 return half4(max(c, 0.0) * (_Gain * (1.0 - _LedGiVideoDim)), 1.0);
             }
             ENDHLSL

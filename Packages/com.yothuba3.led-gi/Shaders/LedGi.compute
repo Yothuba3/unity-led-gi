@@ -1069,7 +1069,20 @@ void WeightBake(uint3 id : SV_DispatchThreadID)
 // target, which the tile colors are averaged from. The read is a filtered one, at the mip level that brings the image
 // down to the size of the target when the image has mip levels.
 Texture2D<float4> _Image;
-float4 _ImageParams; // x: mip level, y: brightness
+float4 _ImageParams; // x: mip level, y: brightness, zw: TextureWrapMode for U and V
+float4 _ImageST; // xy: tiling, zw: offset
+
+float ImageWrap(float uv, int mode)
+{
+    // TextureWrapMode: Repeat = 0, Clamp = 1, Mirror = 2, MirrorOnce = 3.
+    if (mode == 0)
+        return frac(uv);
+    if (mode == 2)
+        return 1.0 - abs(frac(uv * 0.5) * 2.0 - 1.0);
+    if (mode == 3)
+        return saturate(abs(uv));
+    return saturate(uv);
+}
 
 [numthreads(8, 8, 1)]
 void Image(uint3 id : SV_DispatchThreadID)
@@ -1080,6 +1093,8 @@ void Image(uint3 id : SV_DispatchThreadID)
         return;
 
     float2 uv = (id.xy + 0.5) / float2(w, h);
+    uv = uv * _ImageST.xy + _ImageST.zw;
+    uv = float2(ImageWrap(uv.x, (int)_ImageParams.z), ImageWrap(uv.y, (int)_ImageParams.w));
     float3 c = _Image.SampleLevel(sampler_trilinear_clamp, uv, _ImageParams.x).rgb;
     _Dst[id.xy] = float4(max(c, 0.0) * _ImageParams.y, 1.0);
 }

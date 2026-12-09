@@ -29,7 +29,7 @@ public sealed class LedGiStage : MonoBehaviour
         public Vector3 normal;
         [Tooltip("Renderer that shows the panel image. Also used to detect that the panel has been moved since the bake.")]
         public Renderer renderer;
-        [Tooltip("Image shown on this panel: a texture, or a render texture that something else draws into (a Video Player, a camera). None: the test pattern.")]
+        [Tooltip("Image shown on this panel: a texture, or a render texture that something else draws into (a Video Player, a camera). None: the main texture of the panel's material, or the test pattern if there is none.")]
         [HideInInspector] public Texture image;
         [Tooltip("Brightness of this panel's image (0 to 1, for checking one panel at a time).")]
         [HideInInspector, Range(0f, 1f)] public float brightness = 1f;
@@ -204,6 +204,28 @@ public sealed class LedGiStage : MonoBehaviour
     private bool mergedHasBars;
     private CommandBuffer cmd;
     private MaterialPropertyBlock block;
+
+    private struct MainTextureProperty
+    {
+        public bool exists;
+        public int texture;
+        public int st;
+    }
+
+    private enum PanelSourceKind { Pattern, Panel, Material }
+
+    private struct PanelSource
+    {
+        public Texture image;
+        public Vector4 st;
+        public MainTextureProperty property;
+        public PanelSourceKind kind;
+    }
+
+    private static readonly Vector4 IdentityST = new Vector4(1f, 1f, 0f, 0f);
+    private readonly Dictionary<Shader, MainTextureProperty> mainTextureProperties = new Dictionary<Shader, MainTextureProperty>();
+    private readonly List<Renderer> panelRenderers = new List<Renderer>(MaxPanels);
+
     // panelsFollowRenderers: a copy of the weights that the GPU can write (WeightBake rewrites the entries of a panel that moved)
     private RenderTexture liveWeights;
     // panelsFollowRenderers: the points every panel gives light from (world space; a position and an area vector each),
@@ -1235,6 +1257,7 @@ public sealed class LedGiStage : MonoBehaviour
     /// <summary>Runs everything from the test image to the volume update right now.</summary>
     public void UpdateNow()
     {
+        ClearPanelBlocks(false);
         // A panel was switched between casting and not casting shadows (or added, or removed): the slots changed.
         if (tiles != null && slotSignature != SlotSignature())
             Allocate();
@@ -1317,6 +1340,102 @@ public sealed class LedGiStage : MonoBehaviour
             panels[panel].image = image;
     }
 
+    private MainTextureProperty MainTextureOf(Material material)
+    {
+        if (material == null || material.shader == null)
+            return default;
+        Shader shader = material.shader;
+        if (mainTextureProperties.TryGetValue(shader, out MainTextureProperty property))
+            return property;
+        string name = null;
+        for (int i = 0; i < shader.GetPropertyCount(); i++)
+        {
+            if (shader.GetPropertyType(i) == ShaderPropertyType.Texture
+                && (shader.GetPropertyFlags(i) & ShaderPropertyFlags.MainTexture) != 0)
+            {
+                name = shader.GetPropertyName(i);
+                break;
+            }
+        }
+        if (name == null)
+        {
+            int index = shader.FindPropertyIndex("_BaseMap");
+            if (index < 0 || shader.GetPropertyType(index) != ShaderPropertyType.Texture)
+                index = shader.FindPropertyIndex("_MainTex");
+            if (index >= 0 && shader.GetPropertyType(index) == ShaderPropertyType.Texture)
+                name = shader.GetPropertyName(index);
+        }
+        if (name != null)
+        {
+            property.exists = true;
+            property.texture = Shader.PropertyToID(name);
+            property.st = Shader.PropertyToID(name + "_ST");
+        }
+        mainTextureProperties.Add(shader, property);
+        return property;
+    }
+
+    private PanelSource ResolvePanelSource(int panel)
+    {
+        var source = new PanelSource { st = IdentityST };
+        if (panel < 0 || panel >= panels.Count)
+            return source;
+        Panel p = panels[panel];
+        Material material = p.renderer != null ? p.renderer.sharedMaterial : null;
+        source.property = MainTextureOf(material);
+        if (source.property.exists)
+        {
+            Vector2 scale = material.GetTextureScale(source.property.texture);
+            Vector2 offset = material.GetTextureOffset(source.property.texture);
+            source.st = new Vector4(scale.x, scale.y, offset.x, offset.y);
+        }
+        if (p.image != null)
+        {
+            source.image = p.image;
+            source.kind = PanelSourceKind.Panel;
+        }
+        else if (source.property.exists)
+        {
+            // Like an image of the panel, a texture that cannot be read yet leaves the panel black: no test pattern
+            // in the meantime (a Video Player creates its target when it starts).
+            Texture image = material.GetTexture(source.property.texture);
+            if (image != null)
+            {
+                source.image = image;
+                source.kind = PanelSourceKind.Material;
+            }
+        }
+        if (source.kind == PanelSourceKind.Pattern)
+            source.st = IdentityST;
+        return source;
+    }
+
+    /// <summary>The selected image, even if not ready yet. Null means the test pattern (or an invalid panel index).</summary>
+    public Texture GetPanelSourceImage(int panel)
+    {
+        return ResolvePanelSource(panel).image;
+    }
+
+    // Remember the renderers themselves: a removed panel no longer tells us whose block must be cleared.
+    private void ClearPanelBlocks(bool all)
+    {
+        for (int i = panelRenderers.Count - 1; i >= 0; i--)
+        {
+            Renderer renderer = panelRenderers[i];
+            bool keep = false;
+            if (!all && renderer != null)
+            {
+                for (int j = 0; j < panels.Count && j < targets.Count; j++)
+                    keep |= panels[j].renderer == renderer;
+            }
+            if (keep)
+                continue;
+            if (renderer != null)
+                renderer.SetPropertyBlock(null);
+            panelRenderers.RemoveAt(i);
+        }
+    }
+
     /// <summary>
     /// The image can be read this frame: a 2D texture, and for a render texture one that exists already (a Video Player
     /// creates its target when it starts). Until then the panel is black.
@@ -1334,15 +1453,18 @@ public sealed class LedGiStage : MonoBehaviour
     {
         for (int i = 0; i < targets.Count; i++)
         {
-            Texture image = i < panels.Count ? panels[i].image : null;
+            PanelSource source = ResolvePanelSource(i);
+            Texture image = source.image;
             if (image != null)
             {
                 if (ImageReady(image))
                 {
                     // the mip level that brings the image down to the target (0 for an image without mip levels)
-                    float scale = Mathf.Max((float)image.width / VideoWidth, (float)image.height / VideoHeight);
+                    float scale = Mathf.Max(image.width * Mathf.Abs(source.st.x) / VideoWidth,
+                        image.height * Mathf.Abs(source.st.y) / VideoHeight);
                     float lod = Mathf.Clamp(Mathf.Log(Mathf.Max(scale, 1f), 2f), 0f, Mathf.Max(image.mipmapCount - 1, 0));
-                    c.SetComputeVectorParam(compute, "_ImageParams", new Vector4(lod, GetPanelGain(i), 0f, 0f));
+                    c.SetComputeVectorParam(compute, "_ImageParams", new Vector4(lod, GetPanelGain(i), (float)image.wrapModeU, (float)image.wrapModeV));
+                    c.SetComputeVectorParam(compute, "_ImageST", source.st);
                     c.SetComputeTextureParam(compute, kImage, "_Image", image);
                     c.SetComputeTextureParam(compute, kImage, "_Dst", targets[i].video);
                     c.DispatchCompute(compute, kImage, Groups(VideoWidth, 8), Groups(VideoHeight, 8), 1);
@@ -1497,6 +1619,7 @@ public sealed class LedGiStage : MonoBehaviour
 
     public void SetGlobals()
     {
+        ClearPanelBlocks(false);
         Shader.SetGlobalTexture("_LedGiShR", shR);
         Shader.SetGlobalTexture("_LedGiShG", shG);
         Shader.SetGlobalTexture("_LedGiShB", shB);
@@ -1559,12 +1682,26 @@ public sealed class LedGiStage : MonoBehaviour
         {
             if (panels[i].renderer == null)
                 continue;
-            // A panel with an image of its own shows that image as it is (at its full resolution); the video target
-            // holds the copy the tile colors are averaged from. The brightness is already in the target, not in the image.
-            bool own = ImageReady(panels[i].image);
-            block.SetTexture("_LedGiVideo", own ? panels[i].image : targets[i].video);
-            block.SetFloat("_LedGiVideoDim", own ? 1f - GetPanelGain(i) : 0f);
-            panels[i].renderer.SetPropertyBlock(block);
+            PanelSource source = ResolvePanelSource(i);
+            bool ready = ImageReady(source.image);
+            // An image that is not ready stays black: the panel's own one does not fall back to the material, and
+            // the material's does not fall back to the test pattern.
+            Texture shown = source.kind == PanelSourceKind.Pattern ? targets[i].video
+                : ready ? source.image : Texture2D.blackTexture;
+            block.Clear();
+            if (source.property.exists && source.kind != PanelSourceKind.Material)
+            {
+                block.SetTexture(source.property.texture, shown);
+                if (source.kind == PanelSourceKind.Pattern)
+                    block.SetVector(source.property.st, IdentityST);
+            }
+            block.SetTexture("_LedGiVideo", shown);
+            block.SetVector("_LedGiVideoST", source.st);
+            block.SetFloat("_LedGiVideoDim", source.kind != PanelSourceKind.Pattern ? 1f - GetPanelGain(i) : 0f);
+            Renderer renderer = panels[i].renderer;
+            renderer.SetPropertyBlock(block);
+            if (!panelRenderers.Contains(renderer))
+                panelRenderers.Add(renderer);
         }
     }
 
@@ -2231,6 +2368,8 @@ public sealed class LedGiStage : MonoBehaviour
 
     private void Release()
     {
+        ClearPanelBlocks(true);
+        mainTextureProperties.Clear(); // a shader may have been edited since
         foreach (PanelTargets t in targets)
         {
             Destroy(ref t.video);
