@@ -11,6 +11,8 @@ https://github.com/user-attachments/assets/8f3e53f4-d8b6-4dc5-a49c-b5209fcb17f6
 - Optional per-panel shadow maps add occlusion (soft shadows with a contact-hardening penumbra).
 - Optional screen-space shadow mask computes those shadows once per screen pixel at reduced resolution.
 - Optional fog reads the same volume and shadow maps (light shafts).
+- A panel is any mesh the image is mapped on: a quad, a flat cut-out shape or a curved surface.
+- Optionally the panels follow their renderers, so they can move, turn and scale while the scene runs.
 
 Receivers read the volume instead of the image, so the cost on the receiving side does not depend on the video resolution or on the number of tiles.
 
@@ -26,8 +28,9 @@ Receivers read the volume instead of the image, so the cost on the receiving sid
 | `Assets/_LedGi/Demo/Scenes/LedGi.unity` | Minimal setup: one panel, one volume |
 | `Assets/_LedGi/Demo/Scenes/LedGiSet.unity` | Three panels and a stage set, with shadows and fog. Enter play mode to move the set and some props |
 | `Assets/_LedGi/Demo/Scenes/LedGiArena.unity` | Arena-sized box (70 x 22 x 100 m) with a stage, stands and an audience of about 5,000 |
+| `Assets/_LedGi/Demo/Scenes/LedGiShow.unity` | The arena as a show: 15 panels that follow their renderers, among them a ring, a hexagon, a bent wall and a twisted ribbon. Enter play mode to move six of the panels |
 
-The scenes run in the editor as they are; play mode is only needed for the motion in the set scene.
+The scenes run in the editor as they are; play mode is only needed for the motion in the set and show scenes.
 
 ## How it works
 
@@ -60,6 +63,10 @@ For every voxel of a volume around the stage and every tile, the bake stores the
 
 The weights texture is `tiles x voxels` texels of half-float RGBA (8 bytes per texel). That is the main memory cost: 432 tiles x 14,400 voxels is about 47 MB of texture data in the set scene.
 
+A tile gives its light from a few points (2 x 2), each with a position, the way it faces and the area it stands for. These points are read from the panel's mesh through its UVs (UV 0 to 1 is the image), so the panel does not have to be a rectangle: where the mesh does not cover a tile the area is zero, and on a curved mesh every point faces its own way. See [Panel shapes](#panel-shapes).
+
+With **Setup > Panels Follow Renderers** the same weights are worked out by a compute shader instead, into a texture of the same layout, and only for the panels that moved. See [Moving panels](#moving-panels).
+
 ### 3. The volume is rebuilt every frame
 
 A compute shader multiplies the weights by the current tile colors and sums them into an L1 spherical harmonics volume (one RGBA 3D texture per color channel: `xyz` is the directional part, `w` is the constant part). With per-panel volumes, one such volume per panel is packed side by side in the same textures:
@@ -86,7 +93,7 @@ With the merged volume this is three texture reads whatever the image resolution
 
 Baked occlusion would freeze the set, so the stage scenes bake no occlusion at all. Instead, each panel keeps its own volume and its own shadow map, rendered from the center of the panel with a wide field of view (150 degrees by default). The receiver multiplies each panel's light by that panel's visibility.
 
-Shadows are a per-panel choice (**Shadows > Panels That Cast Shadows**). A panel that casts shadows costs one volume and one shadow map. Every panel that does not needs no shadow map and shares its volumes with all the other such panels, so it adds nothing per frame beyond its tiles. There are two shared volumes, so that the light is still cut off behind each of those panels: one holds every panel on both sides and is read in front of all of them; the other leaves each panel out of the voxels behind it and is read behind any of them, at a position moved up to one cell away from the panel's plane so that the read never mixes voxels from both sides. The cut is exactly at the panel, and the light of the other panels is kept behind it. A stage holds up to 16 panels.
+Shadows are a per-panel choice (**Panels > Shadows**), and so is the resolution of each shadow map (**Panels > Map Size**): drawing the maps is the main cost of a panel that casts shadows, so a small panel can use a smaller one. A panel that casts shadows costs one volume and one shadow map. Every panel that does not needs no shadow map and shares its volumes with all the other such panels, so it adds nothing per frame beyond its tiles. There are two shared volumes, so that the light is still cut off behind each of those panels: one holds every panel on both sides and is read in front of all of them; the other leaves each panel out of the voxels behind it and is read behind any of them, at a position moved up to one cell away from the panel's plane so that the read never mixes voxels from both sides. The cut is exactly at the panel, and the light of the other panels is kept behind it. A stage holds up to 16 panels.
 
 The voxels can be spread in two ways (**Setup > Volume > Voxel Layout**; re-bake after switching). **Uniform** gives every voxel the same size. **Denser Near Panels** treats *Resolution* as the base grid: far from the panels the voxels keep that size, and near the panels (along the direction each panel faces) they get smaller by *Density Near Panels*, which adds voxels (the status box shows the actual count). The light next to the panels gets more exact for the memory spent, and next to a panel without shadows the read position is moved by one of these small voxels instead of a large one. *Density Near Panels*, *Range* and a *Detail* value per panel set where the voxels go. LED bars that are added to the stage and cover the same box with the same resolution are baked for the same voxel positions (re-bake the bars too after switching), so their volume still merges with the stage's.
 
@@ -126,16 +133,33 @@ The header shows what the current settings cost: tile count, voxel count, size o
 
 Select the `LedGiStage` object. The inspector has a tooltip on every field.
 
-- **Pattern**: the image shown on the panels, and the brightness of each panel.
+- **Panels**: one row per panel: its renderer, the shape read from its mesh, whether it casts shadows, the size of its shadow map and its brightness. Panels are added and removed here.
+- **Pattern**: the image shown on the panels.
 - **Lighting > Receiver Mode**: how surfaces evaluate the LED light (per-panel volumes with the screen-space shadow mask, or one merged volume with the screen-space shadow ratio). The fog is not affected by this setting.
-- **Shadows**: which panels cast shadows, the shadow maps and the screen-space mask.
+- **Shadows**: the shadow maps and the screen-space mask.
 - **Fog**: turn on **Enabled** and it is added to every camera. The fog exists inside the irradiance volume only.
 - **Setup (baked layout)**: volume bounds and resolution, tile counts, panels.
 - **Gizmos**: volume bounds, voxels, tiles and shadow frustums in the Scene view.
 
-### Moving a panel
+### Panel shapes
 
-The weights are baked for a fixed panel layout. After moving, rotating or scaling a panel renderer, the inspector shows a warning with a **Sync Panels And Re-bake** button. **Setup > Re-bake Weights** bakes again for the stored layout (needed after changing the volume or the tile counts).
+Assign the renderer that shows the image; the stage reads the shape from its mesh. The **Shape** column shows what it found:
+
+| Shape | Mesh | Notes |
+|---|---|---|
+| Rectangle | A quad | |
+| Flat Mesh | Any flat mesh, such as a hexagon or a cut-out | Only the part the mesh covers gives light |
+| Curved | Any mesh that is not flat: a bent wall, a ring, a dome, a twisted ribbon | Lights from its surface. Casts no shadows, and shares its volumes with the other panels without shadows |
+
+The image is where the UVs run from 0 to 1, and the light leaves the front faces of the mesh. The panel shader draws the back faces in a plain dark colour (**Back Color** on the material).
+
+The mesh is read in the editor and the result is stored with the stage, so a build needs no readable mesh. Call `LedGiStage.FitPanelsToMeshes()` after changing a panel's mesh from a script.
+
+### Moving panels
+
+By default the weights are baked for a fixed panel layout. After moving, rotating or scaling a panel renderer, the inspector shows a warning with a **Sync Panels And Re-bake** button. **Setup > Re-bake Weights** bakes again for the stored layout (needed after changing the volume or the tile counts).
+
+With **Setup > Panels Follow Renderers** each panel is wherever its renderer is: move, rotate or scale the renderer, in the editor or from a script or an animation, and the light, the shadows and the fog follow. The weights are worked out on the GPU for the panels that moved in that frame; a panel that stands still costs nothing extra. The baked weights are not used in this mode, so panels can be added without baking. The panels move rigidly: a mesh that changes its shape (a skinned mesh) is not followed.
 
 Occlusion is not baked for the stage scenes; shadows come from the shadow maps at runtime, so the set can move freely.
 
@@ -144,12 +168,14 @@ Occlusion is not baked for the stage scenes; shadows come from the shadow maps a
 | File | Role |
 |---|---|
 | `LedGiStage.cs` | Tile averages, volume update, shadow maps, screen-space mask and fog (several panels) |
+| `LedGiPanelSamples.cs` | The points a panel gives light from, read from its mesh |
 | `Legacy/LedGiVolume.cs` | Volume update for the minimal single-panel scene |
 | `LedGi.compute` | Test pattern, tile averages and volume update |
 | `LedGiLighting.hlsl` | Shader functions for receivers |
 | `LedGiSurface.shader` | Receiver shader |
 | `LedGiFog.shader`, `LedGiFogPass.cs` | Fog march, shadow mask and the pass that adds the fog to the camera |
 | `Demo/Scripts/LedGiSetMotion.cs` | Play-mode motion for the set scene |
+| `Demo/Scripts/LedGiKineticPanels.cs` | Play-mode motion of the panels in the show scene |
 | `Editor/LedGiInspectors.cs` | Inspectors |
 | `Editor/LedGi*Builder.cs`, `Demo/Editor/LedGi*Builder.cs` | Weight baking and scene generation |
 
@@ -171,6 +197,9 @@ The result is written to `outDir/job_NAME.txt`.
 - Up to 4 panels are supported with shadow maps, and up to 3 with the screen-space shadow mask.
 - The shadow mask and the fog draw their own depth from the `MeshRenderer`s in the scene (and `SkinnedMeshRenderer`s when enabled). Anything rendered another way is not included, and objects flagged `HideFlags.DontSave` are skipped.
 - The arena scene uses 2 m voxels, so the light varies smoothly; fine detail comes from the shadows.
+- A curved panel casts no shadows, and there is no plane to cut its light at: about one voxel of light leaks behind its surface.
+- The outline and the bend of a panel are only as fine as its tiles. Where triangles overlap in UV space only the first one counts, and every triangle of the mesh with UVs between 0 and 1 is taken as part of the panel.
+- With Panels Follow Renderers the weights texture must fit the largest texture size: lower **Setup > Weight Columns** when the inspector says it does not. The baked weights of the show scene are for its first five panels only (all 15 would be about 280 MB on disk), so that scene needs the mode to stay on.
 
 ## License
 

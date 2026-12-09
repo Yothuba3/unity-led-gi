@@ -198,6 +198,12 @@ public static partial class LedGiBuilder
         public Vector3[] ledAxesX;
         public Vector3[] ledAxesY;
         public Vector3[] ledNormals;
+        // The points every panel gives light from (LedGiPanelSamples, world space), panel after panel. Null: the panels
+        // are the rectangles above.
+        public Vector3[] samplePositions;
+        public Vector3[] sampleAreas;
+        // Per panel: not flat, so it has no plane to mirror the weights at. Null: all flat.
+        public bool[] ledCurved;
         public Texture2D weights;
         public Texture3D geometricF;
         public Texture2D existingWeights;     // re-bake: overwrite this asset in place (keeps its GUID and references)
@@ -218,6 +224,7 @@ public static partial class LedGiBuilder
     /// </summary>
     public static string Rebake(LedGiStage stage)
     {
+        stage.GetPanelSamples(out Vector3[] samplePositions, out Vector3[] sampleAreas);
         var job = new BakeJob
         {
             volumeMin = stage.volumeMin, volumeSize = stage.volumeSize, volumeResolution = stage.VoxelResolution,
@@ -226,6 +233,8 @@ public static partial class LedGiBuilder
             ledAxesX = stage.panels.ConvertAll(p => p.axisX).ToArray(),
             ledAxesY = stage.panels.ConvertAll(p => p.axisY).ToArray(),
             ledNormals = stage.panels.ConvertAll(p => p.normal).ToArray(),
+            samplePositions = samplePositions, sampleAreas = sampleAreas,
+            ledCurved = stage.panels.ConvertAll(p => p.curved).ToArray(),
             existingWeights = stage.weights != null && AssetDatabase.Contains(stage.weights) ? stage.weights : null,
             writeGeometricF = false,
             mirrorBehindPanels = true,
@@ -301,28 +310,41 @@ public static partial class LedGiBuilder
         int tx = panelTx * panels, ty = vol.tilesY;
         int tiles = tx * ty;
         int voxels = nx * ny * nz;
-        const int sub = 2;
+        const int sub = LedGiPanelSamples.Side;
         int raysPerTile = sub * sub;
         int raysPerVoxel = tiles * raysPerTile;
 
         Vector3 cell = new Vector3(vol.volumeSize.x / nx, vol.volumeSize.y / ny, vol.volumeSize.z / nz);
 
-        // sample points inside a tile (2x2)
+        // The points the light comes from: a few in every tile, each with the way it faces and the area it stands for.
+        int perPanel = panelTx * ty * raysPerTile;
+        Vector3[] sourcePositions = vol.samplePositions, sourceAreas = vol.sampleAreas;
+        if (sourcePositions == null || sourceAreas == null || sourcePositions.Length != perPanel * panels || sourceAreas.Length != perPanel * panels)
+        {
+            sourcePositions = new Vector3[perPanel * panels];
+            sourceAreas = new Vector3[perPanel * panels];
+            for (int i = 0; i < panels; i++)
+                LedGiPanelSamples.FromRectangle(vol.ledOrigins[i], vol.ledAxesX[i], vol.ledAxesY[i], vol.ledNormals[i], panelTx, ty, sourcePositions, sourceAreas, i * perPanel);
+        }
         var samplePos = new Vector3[raysPerVoxel];
-        var sampleNormal = new Vector3[tiles];
-        var sampleArea = new float[tiles];
+        var sampleNormal = new Vector3[tiles]; // of the panel's plane (mirror)
+        var rayNormal = new Vector3[raysPerVoxel];
+        var rayArea = new float[raysPerVoxel];
+        var curved = new bool[tiles];
         for (int k = 0; k < tiles; k++)
         {
             int ti = k % tx, tj = k / tx;
             int panel = ti / panelTx;
             int localTi = ti % panelTx;
             sampleNormal[k] = vol.ledNormals[panel].normalized;
-            sampleArea[k] = (vol.ledAxesX[panel].magnitude / (panelTx * sub)) * (vol.ledAxesY[panel].magnitude / (ty * sub));
+            curved[k] = vol.ledCurved != null && panel < vol.ledCurved.Length && vol.ledCurved[panel];
             for (int s = 0; s < raysPerTile; s++)
             {
-                float u = (localTi + ((s % sub) + 0.5f) / sub) / panelTx;
-                float v = (tj + ((s / sub) + 0.5f) / sub) / ty;
-                samplePos[k * raysPerTile + s] = vol.ledOrigins[panel] + vol.ledAxesX[panel] * u + vol.ledAxesY[panel] * v;
+                int source = panel * perPanel + (tj * panelTx + localTi) * raysPerTile + s;
+                int r = k * raysPerTile + s;
+                samplePos[r] = sourcePositions[source];
+                rayArea[r] = sourceAreas[source].magnitude;
+                rayNormal[r] = rayArea[r] > 0f ? sourceAreas[source] / rayArea[r] : sampleNormal[k];
             }
         }
 
@@ -372,7 +394,7 @@ public static partial class LedGiBuilder
                         Vector3 f = Vector3.zero;
                         Vector3 from = c;
                         bool mirrored = false;
-                        if (vol.mirrorBehindPanels)
+                        if (vol.mirrorBehindPanels && !curved[k]) // each point of a curved panel lights only what is in front of it
                         {
                             float side = Vector3.Dot(sampleNormal[k], c - vol.ledOrigins[(k % tx) / panelTx]);
                             if (side < 0f)
@@ -389,9 +411,9 @@ public static partial class LedGiBuilder
                             Vector3 d = samplePos[r] - from;
                             float d2 = d.sqrMagnitude;
                             Vector3 w = d / Mathf.Sqrt(d2);
-                            float cosL = Vector3.Dot(sampleNormal[k], -w);
-                            float subArea = sampleArea[k];
-                            if (cosL <= 0f)
+                            float cosL = Vector3.Dot(rayNormal[r], -w);
+                            float subArea = rayArea[r];
+                            if (cosL <= 0f || subArea <= 0f) // faces away, or the mesh does not cover this part of the tile
                                 continue;
                             f += w * (subArea * cosL / (Mathf.PI * d2 + subArea));
                         }

@@ -33,8 +33,31 @@ public sealed class LedGiStage : MonoBehaviour
         [HideInInspector, Range(0f, 1f)] public float brightness = 1f;
         [Tooltip("Objects block this panel's light (on surfaces and in the fog). Costs one volume and one shadow map. Off: no shadow map, and the panel shares its volumes (two in all) with every other panel without shadows, so it adds no cost per frame beyond its tiles. Its light is still cut off behind it.")]
         [HideInInspector] public bool castShadows = true;
+        [Tooltip("Resolution of this panel's shadow map. 0: the stage's Shadows > Resolution. A small panel, or one whose shadows may be soft, can use a smaller map: drawing the maps is the main cost of a panel that casts shadows.")]
+        [HideInInspector] public int shadowResolution;
         [Tooltip("Voxel Layout = Denser Near Panels only: how much the voxels shrink near this panel (0: not at all, 1: by the full Density Near Panels). Changing it requires re-baking the weights.")]
         [HideInInspector, Range(0f, 1f)] public float voxelDetail = 1f;
+        [Tooltip("Third edge of the box around a curved panel (world space). Zero: the panel is flat.")]
+        [HideInInspector] public Vector3 axisZ;
+        // Where the image lies on the renderer's mesh, read by FitPanelsToMeshes from the mesh's UVs (local space).
+        // Flat: the corner at UV (0,0), the edges along U and V, and which side of them the mesh faces. Curved: the box
+        // around the mesh instead (origin on its middle plane, meshAxisZ its depth). Not set: the mesh is a unit quad.
+        [HideInInspector] public bool meshFit;
+        [HideInInspector] public Vector3 meshOrigin;
+        [HideInInspector] public Vector3 meshAxisX;
+        [HideInInspector] public Vector3 meshAxisY;
+        [HideInInspector] public Vector3 meshAxisZ;
+        [HideInInspector] public float meshFacing = 1f;
+        // The mesh is not flat (read by FitPanelsToMeshes): it lights from its surface, has no plane to cut the light at
+        // and casts no shadows.
+        [HideInInspector] public bool curved;
+        // The points the panel gives light from (LedGiPanelSamples, local space of the renderer), read by
+        // FitPanelsToMeshes. Empty: a plain rectangle, whose points follow from its corner and edges.
+        [HideInInspector] public Vector3[] samplePositions;
+        [HideInInspector] public Vector3[] sampleAreas;
+
+        /// <summary>True when the panel has a volume and a shadow map of its own. A curved panel never does.</summary>
+        public bool CastsShadows => castShadows && !curved;
     }
 
     /// <summary>How the voxels are spread through the volume.</summary>
@@ -52,6 +75,8 @@ public sealed class LedGiStage : MonoBehaviour
     public Texture2D weights;
     [Tooltip("Number of voxels packed into one row of the weights texture.")]
     [Min(1)] public int weightColumns = 16;
+    [Tooltip("The panels follow the transforms of their renderers while the scene runs: move, rotate or scale a panel and its light, its shadows and the fog follow. The weights are worked out on the GPU, again for each panel that moved, so the baked Weights texture is not used and panels can be added without baking. A panel that stands still costs nothing extra. With Voxel Layout = Denser Near Panels the voxels stay where they were when the stage was built.")]
+    public bool panelsFollowRenderers;
 
     [Tooltip("Minimum corner of the irradiance volume (world space).")]
     public Vector3 volumeMin;
@@ -97,7 +122,7 @@ public sealed class LedGiStage : MonoBehaviour
     public bool renderShadowMaps = true;
     [Tooltip("Also draw skinned meshes into the shadow maps.")]
     public bool skinnedCasters;
-    [Tooltip("Resolution of each panel's shadow map.")]
+    [Tooltip("Resolution of each panel's shadow map. A panel can use its own in Panels > Shadow Map.")]
     public int shadowResolution = 2048;
     [Tooltip("Field of view of each panel's shadow map (degrees).")]
     [Range(60f, 175f)] public float shadowFov = 150f;
@@ -173,6 +198,15 @@ public sealed class LedGiStage : MonoBehaviour
     private bool mergedHasBars;
     private CommandBuffer cmd;
     private MaterialPropertyBlock block;
+    // panelsFollowRenderers: a copy of the weights that the GPU can write (WeightBake rewrites the entries of a panel that moved)
+    private RenderTexture liveWeights;
+    // panelsFollowRenderers: the points every panel gives light from (world space; a position and an area vector each),
+    // refreshed for the panels that moved
+    private GraphicsBuffer sampleBuffer;
+    private Vector3[] samplePositions, sampleAreas;
+    private Vector4[] samplePacked;
+    private readonly bool[] panelMoved = new bool[MaxPanels];
+    [System.NonSerialized] private bool gridFrozen;
     private RenderTexture shadowMaps;
     // For the fog: the shadow maps made smaller, as the mean distance and the mean squared distance, with mip levels.
     // One filtered read of it gives a soft shadow of any width (see FogPanelVisibility in LedGi.compute).
@@ -200,6 +234,10 @@ public sealed class LedGiStage : MonoBehaviour
     private Material depthMaterial;
     private Material fogMaterial;
     private readonly Matrix4x4[] shadowVP = new Matrix4x4[MaxPanels];
+    // Part of its slice each slot's shadow map fills (xy: scale of the uv, zw: largest uv inside it). A panel with a smaller map draws into a corner.
+    private readonly Vector4[] shadowRects = new Vector4[MaxPanels];
+    // The same for the copy the fog reads (x: source pixels per pixel along one side)
+    private readonly Vector4[] momentRects = new Vector4[MaxPanels];
     private readonly Vector4[] panelPlanes = new Vector4[MaxPanels];
     private readonly Vector4[] fogPanelOrigins = new Vector4[MaxPanels];
     private readonly Vector4[] fogPanelAxesX = new Vector4[MaxPanels];
@@ -284,7 +322,9 @@ public sealed class LedGiStage : MonoBehaviour
         get
         {
             int signature = GridSignature();
-            if (!gridBuilt || signature != gridSignature)
+            // While the panels follow their renderers the voxels stay put: a grid that moved with a panel would need
+            // every panel's weights again, and its voxel count could change.
+            if (!gridBuilt || (signature != gridSignature && !gridFrozen))
             {
                 grid.Build(volumeMin, volumeSize, volumeResolution, Adaptive, panels, panelVoxelDensity, panelVoxelRange);
                 gridSignature = signature;
@@ -349,7 +389,9 @@ public sealed class LedGiStage : MonoBehaviour
         for (int i = 0; i < panels.Count && i < MaxPanels; i++)
         {
             Panel p = panels[i];
-            hash = unchecked(hash * 31 + (p.castShadows ? 1 : 0));
+            hash = unchecked(hash * 31 + (p.CastsShadows ? 1 : 0));
+            hash = unchecked(hash * 31 + p.shadowResolution);
+            hash = unchecked(hash * 31 + (p.curved ? 1 : 0));
             hash = unchecked(hash * 31 + p.origin.GetHashCode());
             hash = unchecked(hash * 31 + p.normal.GetHashCode());
         }
@@ -362,7 +404,7 @@ public sealed class LedGiStage : MonoBehaviour
         int slots = 0, entries = 0;
         for (int i = 0; i < count; i++)
         {
-            if (!panels[i].castShadows)
+            if (!panels[i].CastsShadows)
                 continue;
             slotOf[i] = new Vector4(slots, 0f, 0f, 0f);
             ranges[slots++] = new Vector4(entries, entries + 1, 0f, 0f);
@@ -372,7 +414,7 @@ public sealed class LedGiStage : MonoBehaviour
         int firstShared = entries;
         for (int i = 0; i < count; i++)
         {
-            if (panels[i].castShadows)
+            if (panels[i].CastsShadows)
                 continue;
             slotOf[i] = new Vector4(slots, 0f, 0f, 0f);
             order[entries++] = i;
@@ -386,6 +428,38 @@ public sealed class LedGiStage : MonoBehaviour
         for (int i = slots; i < MaxPanels; i++)
             ranges[i] = Vector4.zero;
         return Mathf.Max(volumes, 1);
+    }
+
+    /// <summary>Resolution of a panel's shadow map: its own, or the stage's when it has none.</summary>
+    public int ShadowResolutionOf(Panel panel)
+    {
+        return panel.shadowResolution > 0 ? panel.shadowResolution : shadowResolution;
+    }
+
+    /// <summary>Side of the shadow map array: the largest map of the panels that cast shadows (0 when none does).</summary>
+    public int ShadowArraySize()
+    {
+        int size = 0;
+        for (int i = 0; i < panels.Count && i < MaxPanels; i++)
+        {
+            if (panels[i].CastsShadows)
+                size = Mathf.Max(size, ShadowResolutionOf(panels[i]));
+        }
+        return size;
+    }
+
+    // True when some panel has no shadow map (flat or curved): those share one slot.
+    private bool HasSharedSlot
+    {
+        get
+        {
+            for (int i = 0; i < panels.Count && i < MaxPanels; i++)
+            {
+                if (!panels[i].CastsShadows)
+                    return true;
+            }
+            return false;
+        }
     }
 
     private void AssignSlots()
@@ -425,8 +499,14 @@ public sealed class LedGiStage : MonoBehaviour
         for (int i = 0; i < count; i++)
         {
             Panel p = panels[i];
-            if (p.castShadows)
+            if (p.CastsShadows)
                 continue;
+            if (p.curved)
+            {
+                // No plane to cut the light at: each point of the panel only lights what is in front of it (see WeightBake).
+                updatePlanes[i] = new Vector4(0f, 0f, 0f, 1f);
+                continue;
+            }
             Vector3 n = p.normal.normalized;
             float extent = CellExtent(p, n);
             // The second shared volume changes across the whole plane of a panel, not only inside its rectangle, and the
@@ -453,6 +533,7 @@ public sealed class LedGiStage : MonoBehaviour
     private int kVolumeUpdate;
     private int kVolumeMerge;
     private int kFogInject;
+    private int kWeightBake;
     private int kShadowMoments;
     private int kFogIntegrate;
     private int kBeamLineTable;
@@ -471,6 +552,7 @@ public sealed class LedGiStage : MonoBehaviour
 
 #if UNITY_EDITOR
     private readonly LedGiGizmoReadback gizmoReadback = new LedGiGizmoReadback();
+    private Vector3[] gizmoPositions, gizmoAreas;
 
     private void OnDrawGizmos()
     {
@@ -493,15 +575,31 @@ public sealed class LedGiStage : MonoBehaviour
         for (int i = 0; i < panels.Count; i++)
         {
             Panel p = panels[i];
-            LedGiGizmos.DrawPanel(p.origin, p.axisX, p.axisY, p.normal, tilesX, tilesY, gizmos,
-                Ready ? gizmoReadback.Tiles : null, gizmoReadback.TilesWidth, i * tilesX, "Panel " + i);
-            if (gizmos.shadowFrustum && p.castShadows)
+            if (HasMeshSamples(p))
+            {
+                // a mesh that is not a plain rectangle: drawn on its surface
+                int perPanel = tilesX * tilesY * LedGiPanelSamples.PerTile;
+                if (gizmoPositions == null || gizmoPositions.Length != perPanel)
+                {
+                    gizmoPositions = new Vector3[perPanel];
+                    gizmoAreas = new Vector3[perPanel];
+                }
+                PanelSamples(p, gizmoPositions, gizmoAreas, 0);
+                LedGiGizmos.DrawMeshPanel(gizmoPositions, gizmoAreas, tilesX, tilesY, gizmos,
+                    Ready ? gizmoReadback.Tiles : null, gizmoReadback.TilesWidth, i * tilesX, "Panel " + i);
+            }
+            else if (!p.curved)
+            {
+                LedGiGizmos.DrawPanel(p.origin, p.axisX, p.axisY, p.normal, tilesX, tilesY, gizmos,
+                    Ready ? gizmoReadback.Tiles : null, gizmoReadback.TilesWidth, i * tilesX, "Panel " + i);
+            }
+            if (gizmos.shadowFrustum && p.CastsShadows)
                 LedGiGizmos.DrawShadowFrustum(p.origin, p.axisX, p.axisY, p.normal, shadowFov, 3f, Mathf.Max(shadowPullBack, 0f));
         }
     }
 #endif
 
-    public bool Ready => compute != null && weights != null && tiles != null && targets.Count == panels.Count && panels.Count <= MaxPanels && WeightsMatch;
+    public bool Ready => compute != null && (weights != null || panelsFollowRenderers) && tiles != null && targets.Count == panels.Count && panels.Count <= MaxPanels && WeightsMatch;
     public int TileCount => tilesX * tilesY * panels.Count;
     /// <summary>False when the panels, the tile counts or the volume resolution changed since the bake.</summary>
     public bool WeightsMatch
@@ -510,6 +608,9 @@ public sealed class LedGiStage : MonoBehaviour
         {
             int columns = Mathf.Max(weightColumns, 1);
             int voxels = VoxelResolution.x * VoxelResolution.y * VoxelResolution.z;
+            // Following the renderers, the weights are worked out on the GPU: no baked texture is needed, only a size that fits.
+            if (panelsFollowRenderers)
+                return TileCount > 0 && TileCount * columns <= SystemInfo.maxTextureSize && (voxels + columns - 1) / columns <= SystemInfo.maxTextureSize;
             return weights != null && weights.width == TileCount * columns && weights.height == (voxels + columns - 1) / columns;
         }
     }
@@ -565,6 +666,7 @@ public sealed class LedGiStage : MonoBehaviour
                 continue;
             panel.brightness = Mathf.Clamp01(LedGiLimits.Finite(panel.brightness, 1f));
             panel.voxelDetail = Mathf.Clamp01(LedGiLimits.Finite(panel.voxelDetail, 1f));
+            panel.shadowResolution = panel.shadowResolution <= 0 ? 0 : Mathf.Clamp(Mathf.ClosestPowerOfTwo(panel.shadowResolution), 512, 4096);
         }
         intensity = LedGiLimits.AtLeast(intensity, 0f, 0f);
         normalBias = LedGiLimits.AtLeast(normalBias, 0f, 0f);
@@ -700,12 +802,41 @@ public sealed class LedGiStage : MonoBehaviour
         {
             if (panel.renderer == null)
                 continue;
-            PanelFromQuad(panel.renderer.transform, out Vector3 origin, out Vector3 axisX, out Vector3 axisY, out Vector3 normal);
+            PanelFromRenderer(panel, out Vector3 origin, out Vector3 axisX, out Vector3 axisY, out Vector3 axisZ, out Vector3 normal);
             if ((origin - panel.origin).sqrMagnitude > 1e-6f || (axisX - panel.axisX).sqrMagnitude > 1e-6f
-                || (axisY - panel.axisY).sqrMagnitude > 1e-6f || (normal - panel.normal.normalized).sqrMagnitude > 1e-6f)
+                || (axisY - panel.axisY).sqrMagnitude > 1e-6f || (axisZ - panel.axisZ).sqrMagnitude > 1e-6f
+                || (normal - panel.normal.normalized).sqrMagnitude > 1e-6f)
                 return false;
         }
         return true;
+    }
+
+    /// <summary>
+    /// panelsFollowRenderers: takes each panel's layout from its renderer and marks the panels that moved.
+    /// Returns true when any did.
+    /// </summary>
+    private bool FollowRenderers()
+    {
+        bool any = false;
+        for (int i = 0; i < panels.Count && i < MaxPanels; i++)
+        {
+            Panel panel = panels[i];
+            if (panel.renderer == null)
+                continue;
+            PanelFromRenderer(panel, out Vector3 origin, out Vector3 axisX, out Vector3 axisY, out Vector3 axisZ, out Vector3 normal);
+            if ((origin - panel.origin).sqrMagnitude <= 1e-10f && (axisX - panel.axisX).sqrMagnitude <= 1e-10f
+                && (axisY - panel.axisY).sqrMagnitude <= 1e-10f && (axisZ - panel.axisZ).sqrMagnitude <= 1e-10f
+                && (normal - panel.normal).sqrMagnitude <= 1e-10f)
+                continue;
+            panel.axisZ = axisZ;
+            panel.origin = origin;
+            panel.axisX = axisX;
+            panel.axisY = axisY;
+            panel.normal = normal;
+            panelMoved[i] = true;
+            any = true;
+        }
+        return any;
     }
 
     /// <summary>Copies each panel's layout from the transform of its renderer. The weights must be re-baked afterwards.</summary>
@@ -714,8 +845,184 @@ public sealed class LedGiStage : MonoBehaviour
         foreach (Panel panel in panels)
         {
             if (panel.renderer != null)
-                PanelFromQuad(panel.renderer.transform, out panel.origin, out panel.axisX, out panel.axisY, out panel.normal);
+                PanelFromRenderer(panel, out panel.origin, out panel.axisX, out panel.axisY, out panel.axisZ, out panel.normal);
         }
+    }
+
+    private static void PanelFromRenderer(Panel panel, out Vector3 origin, out Vector3 axisX, out Vector3 axisY, out Vector3 axisZ, out Vector3 normal)
+    {
+        Transform t = panel.renderer.transform;
+        axisZ = Vector3.zero;
+        if (!panel.meshFit)
+        {
+            PanelFromQuad(t, out origin, out axisX, out axisY, out normal);
+            return;
+        }
+        origin = t.TransformPoint(panel.meshOrigin);
+        axisX = t.TransformVector(panel.meshAxisX);
+        axisY = t.TransformVector(panel.meshAxisY);
+        if (panel.curved)
+        {
+            // the box around the mesh: it stands for the panel where a rough place is enough (how far the fog is from it)
+            axisZ = t.TransformVector(panel.meshAxisZ);
+            normal = axisZ.sqrMagnitude > 1e-12f ? axisZ.normalized : -t.forward;
+            return;
+        }
+        // a flat mesh: the rectangle its UVs span
+        normal = Vector3.Cross(axisX, axisY).normalized * (panel.meshFacing < 0f ? -1f : 1f);
+    }
+
+    /// <summary>
+    /// Reads from each panel's mesh where its image lies, so the light comes from where the image is shown. Any mesh the
+    /// image is mapped on will do: a quad, a flat cut-out shape (only the part the mesh covers gives light), or a curved
+    /// surface (a bent wall, a ring, a dome). UVs 0 to 1 are the image. A mesh that is not flat is marked curved: it casts
+    /// no shadows. Call it when a renderer, its mesh or the tile counts change. Needs a mesh whose vertices can be read
+    /// (always in the editor); otherwise the stored values are kept.
+    /// </summary>
+    public void FitPanelsToMeshes()
+    {
+        foreach (Panel panel in panels)
+        {
+            if (panel.renderer == null)
+                continue;
+            var filter = panel.renderer.GetComponent<MeshFilter>();
+            Mesh mesh = filter != null ? filter.sharedMesh : null;
+            if (mesh == null || (!mesh.isReadable && !Application.isEditor))
+                continue;
+            Vector3[] vertices = mesh.vertices;
+            Vector2[] uvs = mesh.uv;
+            if (vertices.Length == 0 || uvs.Length != vertices.Length)
+                continue;
+            if (!LedGiPanelSamples.FromMesh(vertices, uvs, mesh.triangles, tilesX, tilesY, out Vector3[] positions, out Vector3[] areas))
+                continue;
+
+            // Flat: every point faces the same way and lies in one plane.
+            Vector3 total = Vector3.zero, middle = Vector3.zero;
+            float area = 0f;
+            for (int i = 0; i < areas.Length; i++)
+            {
+                float a = areas[i].magnitude;
+                total += areas[i];
+                middle += positions[i] * a;
+                area += a;
+            }
+            middle /= Mathf.Max(area, 1e-12f);
+            Vector3 facing = total.normalized;
+            bool curved = total.magnitude < 0.5f * area; // the points face all around
+            float thickness = 0.01f * Mathf.Sqrt(area);
+            for (int i = 0; i < areas.Length && !curved; i++)
+            {
+                float a = areas[i].magnitude;
+                if (a <= 0f)
+                    continue;
+                curved = Vector3.Dot(areas[i], facing) < FlatCosine * a || Mathf.Abs(Vector3.Dot(positions[i] - middle, facing)) > thickness;
+            }
+
+            panel.curved = curved;
+            panel.samplePositions = positions;
+            panel.sampleAreas = areas;
+            panel.meshAxisZ = Vector3.zero;
+            if (curved)
+            {
+                Bounds b = mesh.bounds;
+                panel.meshFit = true;
+                panel.meshFacing = 1f;
+                panel.meshOrigin = b.min + new Vector3(0f, 0f, b.extents.z);
+                panel.meshAxisX = new Vector3(b.size.x, 0f, 0f);
+                panel.meshAxisY = new Vector3(0f, b.size.y, 0f);
+                panel.meshAxisZ = new Vector3(0f, 0f, Mathf.Max(b.size.z, 1e-3f));
+                continue;
+            }
+            FitFlatPanel(panel, mesh, vertices, uvs);
+            if (!panel.meshFit)
+                continue;
+            // A plain rectangle needs no stored points: they follow from its corner and edges.
+            var plainPositions = new Vector3[positions.Length];
+            var plainAreas = new Vector3[areas.Length];
+            Vector3 normal = Vector3.Cross(panel.meshAxisX, panel.meshAxisY).normalized * (panel.meshFacing < 0f ? -1f : 1f);
+            LedGiPanelSamples.FromRectangle(panel.meshOrigin, panel.meshAxisX, panel.meshAxisY, normal, tilesX, tilesY, plainPositions, plainAreas, 0);
+            float nearby = 0.005f * Mathf.Max(panel.meshAxisX.magnitude, panel.meshAxisY.magnitude);
+            bool plain = true;
+            for (int i = 0; i < areas.Length && plain; i++)
+                plain = (positions[i] - plainPositions[i]).magnitude <= nearby && (areas[i] - plainAreas[i]).magnitude <= 0.02f * plainAreas[i].magnitude;
+            if (plain)
+            {
+                panel.samplePositions = null;
+                panel.sampleAreas = null;
+            }
+        }
+    }
+
+    // A mesh is flat when all of it faces within this angle (as a cosine: 3 degrees) of where it faces on the whole.
+    private const float FlatCosine = 0.99863f;
+
+    /// <summary>
+    /// The points every panel gives light from, in world space: panel after panel, each in the order of LedGiPanelSamples.
+    /// A panel with points read from its mesh is taken where its renderer is; a plain rectangle from its stored layout.
+    /// </summary>
+    public void GetPanelSamples(out Vector3[] positions, out Vector3[] areas)
+    {
+        int perPanel = tilesX * tilesY * LedGiPanelSamples.PerTile;
+        positions = new Vector3[perPanel * panels.Count];
+        areas = new Vector3[perPanel * panels.Count];
+        for (int i = 0; i < panels.Count; i++)
+            PanelSamples(panels[i], positions, areas, i * perPanel);
+    }
+
+    private bool HasMeshSamples(Panel panel)
+    {
+        int count = tilesX * tilesY * LedGiPanelSamples.PerTile;
+        return panel.renderer != null && panel.samplePositions != null && panel.sampleAreas != null
+            && panel.samplePositions.Length == count && panel.sampleAreas.Length == count;
+    }
+
+    private void PanelSamples(Panel panel, Vector3[] positions, Vector3[] areas, int offset)
+    {
+        if (HasMeshSamples(panel))
+            LedGiPanelSamples.ToWorld(panel.renderer.localToWorldMatrix, panel.samplePositions, panel.sampleAreas, positions, areas, offset);
+        else
+            LedGiPanelSamples.FromRectangle(panel.origin, panel.axisX, panel.axisY, panel.normal, tilesX, tilesY, positions, areas, offset);
+    }
+
+    // Least squares: position = origin + axisX * u + axisY * v over the vertices of the mesh.
+    private static void FitFlatPanel(Panel panel, Mesh mesh, Vector3[] vertices, Vector2[] uvs)
+    {
+        double n = vertices.Length, su = 0, sv = 0, suu = 0, suv = 0, svv = 0;
+        Vector3 sp = Vector3.zero, spu = Vector3.zero, spv = Vector3.zero;
+        for (int i = 0; i < vertices.Length; i++)
+        {
+            float u = uvs[i].x, v = uvs[i].y;
+            su += u;
+            sv += v;
+            suu += u * u;
+            suv += u * v;
+            svv += v * v;
+            sp += vertices[i];
+            spu += vertices[i] * u;
+            spv += vertices[i] * v;
+        }
+        // inverse of [[n, su, sv], [su, suu, suv], [sv, suv, svv]]
+        double c00 = suu * svv - suv * suv, c01 = sv * suv - su * svv, c02 = su * suv - sv * suu;
+        double det = n * c00 + su * c01 + sv * c02;
+        panel.meshFit = false;
+        if (System.Math.Abs(det) < 1e-9)
+            return; // the UVs lie on one line: nothing to fit
+        double c11 = n * svv - sv * sv, c12 = su * sv - n * suv, c22 = n * suu - su * su;
+        Vector3 origin = (sp * (float)c00 + spu * (float)c01 + spv * (float)c02) / (float)det;
+        Vector3 axisX = (sp * (float)c01 + spu * (float)c11 + spv * (float)c12) / (float)det;
+        Vector3 axisY = (sp * (float)c02 + spu * (float)c12 + spv * (float)c22) / (float)det;
+        if (axisX.sqrMagnitude < 1e-12f || axisY.sqrMagnitude < 1e-12f)
+            return;
+        // the side the mesh faces
+        Vector3 facing = Vector3.zero;
+        int[] triangles = mesh.triangles;
+        for (int i = 0; i + 2 < triangles.Length; i += 3)
+            facing += Vector3.Cross(vertices[triangles[i + 1]] - vertices[triangles[i]], vertices[triangles[i + 2]] - vertices[triangles[i]]);
+        panel.meshOrigin = origin;
+        panel.meshAxisX = axisX;
+        panel.meshAxisY = axisY;
+        panel.meshFacing = Vector3.Dot(Vector3.Cross(axisX, axisY), facing) < 0f ? -1f : 1f;
+        panel.meshFit = true;
     }
 
     // A panel renderer is a unit quad: it spans right x up, is centred on the transform and emits towards -forward.
@@ -738,6 +1045,15 @@ public sealed class LedGiStage : MonoBehaviour
             return;
         if (debugMode != 8)
             debugMode = 7;
+        if (panelsFollowRenderers != (liveWeights != null))
+        {
+            Allocate(); // switched on or off
+            if (!Ready)
+                return;
+        }
+        // The slots do not depend on where the panels are, so a move needs no new targets.
+        if (panelsFollowRenderers && FollowRenderers())
+            slotSignature = SlotSignature();
         cmd.Clear();
         AppendPattern(cmd);
         AppendUpdate(cmd, true, true);
@@ -843,7 +1159,36 @@ public sealed class LedGiStage : MonoBehaviour
             c.SetComputeVectorParam(compute, "_UpdateVolMin", volumeMin);
             c.SetComputeVectorParam(compute, "_UpdateVolCell", new Vector4(volumeSize.x / volumeResolution.x, volumeSize.y / volumeResolution.y, volumeSize.z / volumeResolution.z, flatMargin));
             c.SetComputeFloatParam(compute, "_LedIntensity", intensity);
-            c.SetComputeTextureParam(compute, kVolumeUpdate, "_Weights", weights);
+            if (liveWeights != null)
+            {
+                // The weights of the panels that moved, for where they are now. The same form factors as the bake
+                // (LedGiBuilder), without its fill of the voxels inside objects.
+                int voxels = VoxelResolution.x * VoxelResolution.y * VoxelResolution.z;
+                for (int i = 0; i < panels.Count && i < MaxPanels; i++)
+                {
+                    if (!panelMoved[i])
+                        continue;
+                    panelMoved[i] = false;
+                    Panel panel = panels[i];
+                    // where its points are now
+                    int perPanel = tilesX * tilesY * LedGiPanelSamples.PerTile;
+                    PanelSamples(panel, samplePositions, sampleAreas, 0);
+                    for (int k = 0; k < perPanel; k++)
+                    {
+                        samplePacked[k * 2] = samplePositions[k];
+                        samplePacked[k * 2 + 1] = sampleAreas[k];
+                    }
+                    sampleBuffer.SetData(samplePacked, 0, i * perPanel * 2, perPanel * 2);
+                    c.SetComputeIntParam(compute, "_BakePanel", i);
+                    c.SetComputeVectorParam(compute, "_BakeOrigin", panel.origin);
+                    // a flat panel is mirrored at its plane (see the kernel); a curved one has no plane
+                    c.SetComputeVectorParam(compute, "_BakeNormal", panel.curved ? Vector3.zero : panel.normal.normalized);
+                    c.SetComputeBufferParam(compute, kWeightBake, "_PanelSamples", sampleBuffer);
+                    c.SetComputeTextureParam(compute, kWeightBake, "_WeightsOut", liveWeights);
+                    c.DispatchCompute(compute, kWeightBake, Groups(tilesX * tilesY, 8), Groups(voxels, 8), 1);
+                }
+            }
+            c.SetComputeTextureParam(compute, kVolumeUpdate, "_Weights", liveWeights != null ? (Texture)liveWeights : weights);
             c.SetComputeTextureParam(compute, kVolumeUpdate, "_Tiles", tiles);
             c.SetComputeTextureParam(compute, kVolumeUpdate, "_ShR", shR);
             c.SetComputeTextureParam(compute, kVolumeUpdate, "_ShG", shG);
@@ -923,7 +1268,7 @@ public sealed class LedGiStage : MonoBehaviour
         Shader.SetGlobalVectorArray("_LedGiPanelAxesX", fogPanelAxesX);
         Shader.SetGlobalVectorArray("_LedGiPanelAxesY", fogPanelAxesY);
         UpdateFlatPanels();
-        Shader.SetGlobalVector("_LedGiFlatParams", new Vector4(flatCount, flatMargin, 0f, 0f));
+        Shader.SetGlobalVector("_LedGiFlatParams", new Vector4(flatCount, flatMargin, HasSharedSlot ? 1f : 0f, 0f));
         Shader.SetGlobalVectorArray("_LedGiFlatMargins", flatMargins);
         Shader.SetGlobalVectorArray("_LedGiFlatPlanes", flatPlanes);
         Shader.SetGlobalVectorArray("_LedGiFlatOrigins", flatOrigins);
@@ -934,6 +1279,7 @@ public sealed class LedGiStage : MonoBehaviour
         {
             Shader.SetGlobalTexture("_LedGiShadowMaps", shadowMaps);
             Shader.SetGlobalMatrixArray("_LedGiPanelShadowVP", shadowVP);
+            Shader.SetGlobalVectorArray("_LedGiShadowRects", shadowRects);
             Shader.SetGlobalVector("_LedGiShadowTaps", new Vector4(searchTaps, filterTaps, shadowSkipThreshold, Mathf.Max(shadowPullBack, 0f)));
             Shader.SetGlobalVector("_LedGiShadowParams", new Vector4(lightSize,
                 Mathf.Tan(shadowFov * 0.5f * Mathf.Deg2Rad), shadowBias, shadowNormalOffset));
@@ -963,6 +1309,16 @@ public sealed class LedGiStage : MonoBehaviour
             Panel panel = used ? panels[slotOrder[i]] : null;
             Vector3 axisX = used ? panel.axisX : Vector3.right, axisY = used ? panel.axisY : Vector3.up;
             Vector3 dirX = axisX.normalized, dirY = axisY.normalized;
+            if (used && panel.curved)
+            {
+                // A curved panel (origin.w > 0): the box around it, origin on its middle plane and w its depth. The
+                // shaders measure the distance to the box, and leave it out where they test the rectangles that block
+                // the other panels.
+                fogPanelOrigins[i] = new Vector4(panel.origin.x, panel.origin.y, panel.origin.z, Mathf.Max(panel.axisZ.magnitude, 1e-3f));
+                fogPanelAxesX[i] = new Vector4(dirX.x, dirX.y, dirX.z, axisX.magnitude);
+                fogPanelAxesY[i] = new Vector4(dirY.x, dirY.y, dirY.z, axisY.magnitude);
+                continue;
+            }
             fogPanelOrigins[i] = used ? panel.origin : Vector3.zero;
             fogPanelAxesX[i] = new Vector4(dirX.x, dirX.y, dirX.z, axisX.magnitude);
             fogPanelAxesY[i] = new Vector4(dirY.x, dirY.y, dirY.z, axisY.magnitude);
@@ -1015,7 +1371,14 @@ public sealed class LedGiStage : MonoBehaviour
             Matrix4x4 view = Matrix4x4.Scale(new Vector3(1f, 1f, -1f))
                 * Matrix4x4.TRS(eye, Quaternion.LookRotation(normal, panel.axisY.normalized), Vector3.one).inverse;
             shadowVP[i] = proj * view;
+            // A panel with a smaller map draws into the corner of its slice.
+            int size = Mathf.Min(ShadowResolutionOf(panel), shadowMaps.width);
+            float part = (float)size / shadowMaps.width;
+            shadowRects[i] = new Vector4(part, part, (size - 0.5f) / shadowMaps.width, (size - 0.5f) / shadowMaps.width);
+            momentRects[i] = new Vector4(Mathf.Max(size / shadowMoments.width, 1), 0f, 0f, 0f);
+            // Only the corner is cleared and drawn: nothing reads the rest of the slice.
             c.SetRenderTarget(shadowMaps, 0, CubemapFace.Unknown, i);
+            c.SetViewport(new Rect(0f, 0f, size, size));
             c.ClearRenderTarget(true, true, new Color(1e5f, 0f, 0f, 0f));
             c.SetViewProjectionMatrices(view, proj);
             foreach (Renderer r in casters)
@@ -1025,6 +1388,7 @@ public sealed class LedGiStage : MonoBehaviour
         c.SetComputeTextureParam(compute, kShadowMoments, "_MomentSrc", shadowMaps);
         c.SetComputeTextureParam(compute, kShadowMoments, "_MomentDst", shadowMoments);
         c.SetComputeVectorParam(compute, "_MomentParams", new Vector4(shadowMaps.width / shadowMoments.width, ShadowFar(back), 0f, 0f));
+        c.SetComputeVectorArrayParam(compute, "_MomentRects", momentRects);
         c.DispatchCompute(compute, kShadowMoments, Groups(shadowMoments.width, 8), Groups(shadowMoments.height, 8), shadowSlots);
         c.GenerateMips(shadowMoments);
     }
@@ -1154,7 +1518,7 @@ public sealed class LedGiStage : MonoBehaviour
         c.SetComputeMatrixArrayParam(compute, "_FogShadowVP", shadowVP);
         c.SetComputeVectorArrayParam(compute, "_FogPanelPlanes", panelPlanes);
         c.SetComputeVectorArrayParam(compute, "_FogSlotRanges", slotRanges);
-        c.SetComputeVectorParam(compute, "_FogFlatParams", new Vector4(flatCount, flatMargin, 0f, 0f));
+        c.SetComputeVectorParam(compute, "_FogFlatParams", new Vector4(flatCount, flatMargin, HasSharedSlot ? 1f : 0f, 0f));
         c.SetComputeVectorArrayParam(compute, "_FogFlatMargins", flatMargins);
         SetGridParams(c);
         c.SetComputeVectorArrayParam(compute, "_FogFlatPlanes", flatPlanes);
@@ -1478,12 +1842,23 @@ public sealed class LedGiStage : MonoBehaviour
         if (compute == null || panels.Count == 0)
             return;
         Release();
+        // The points read from the meshes are for other tile counts: read them again.
+        int samples = tilesX * tilesY * LedGiPanelSamples.PerTile;
+        foreach (Panel panel in panels)
+        {
+            if (panel.samplePositions != null && panel.samplePositions.Length > 0 && panel.samplePositions.Length != samples)
+            {
+                FitPanelsToMeshes();
+                break;
+            }
+        }
         kPattern = compute.FindKernel("Pattern");
         kDownsample = compute.FindKernel("Downsample");
         kTileAverage = compute.FindKernel("TileAverage");
         kVolumeUpdate = compute.FindKernel("VolumeUpdate");
         kVolumeMerge = compute.FindKernel("VolumeMerge");
         kFogInject = compute.FindKernel("FogInject");
+        kWeightBake = compute.FindKernel("WeightBake");
         kShadowMoments = compute.FindKernel("ShadowMoments");
         kFogIntegrate = compute.FindKernel("FogIntegrate");
         kBeamLineTable = compute.FindKernel("BeamLineTable");
@@ -1509,7 +1884,7 @@ public sealed class LedGiStage : MonoBehaviour
             mergedG = Make3D(1);
             mergedB = Make3D(1);
             // one slice per panel that casts shadows (a small placeholder when none does, so the shaders have something bound)
-            int shadowSize = shadowSlots > 0 ? shadowResolution : 4;
+            int shadowSize = shadowSlots > 0 ? ShadowArraySize() : 4;
             shadowMaps = new RenderTexture(shadowSize, shadowSize, 24, RenderTextureFormat.RFloat, RenderTextureReadWrite.Linear)
             {
                 dimension = TextureDimension.Tex2DArray,
@@ -1519,6 +1894,28 @@ public sealed class LedGiStage : MonoBehaviour
                 hideFlags = HideFlags.HideAndDontSave,
             };
             shadowMaps.Create();
+            if (panelsFollowRenderers && WeightsMatch)
+            {
+                int columns = Mathf.Max(weightColumns, 1);
+                int voxels = VoxelResolution.x * VoxelResolution.y * VoxelResolution.z;
+                liveWeights = new RenderTexture(TileCount * columns, (voxels + columns - 1) / columns, 0, RenderTextureFormat.ARGBHalf, RenderTextureReadWrite.Linear)
+                {
+                    filterMode = FilterMode.Point,
+                    wrapMode = TextureWrapMode.Clamp,
+                    enableRandomWrite = true,
+                    hideFlags = HideFlags.HideAndDontSave,
+                };
+                liveWeights.Create();
+                int perPanel = tilesX * tilesY * LedGiPanelSamples.PerTile;
+                sampleBuffer = new GraphicsBuffer(GraphicsBuffer.Target.Structured, Mathf.Max(panels.Count, 1) * perPanel * 2, 16);
+                samplePositions = new Vector3[perPanel];
+                sampleAreas = new Vector3[perPanel];
+                samplePacked = new Vector4[perPanel * 2];
+                // Every panel is worked out once: the baked weights are not used (they may be for another layout, or missing).
+                for (int i = 0; i < MaxPanels; i++)
+                    panelMoved[i] = i < panels.Count;
+                gridFrozen = true;
+            }
             int momentSize = Mathf.Min(shadowSize, ShadowMomentSize);
             shadowMoments = new RenderTexture(momentSize, momentSize, 0, RenderTextureFormat.RGFloat, RenderTextureReadWrite.Linear)
             {
@@ -1553,6 +1950,15 @@ public sealed class LedGiStage : MonoBehaviour
         Destroy(ref mergedG);
         Destroy(ref mergedB);
         Destroy(ref shadowMaps);
+        Destroy(ref liveWeights);
+        if (sampleBuffer != null)
+        {
+            sampleBuffer.Release();
+            sampleBuffer = null;
+        }
+        gridFrozen = false;
+        // placed again for the next allocation: while frozen the grid ignores a change of the volume or its resolution
+        gridBuilt = false;
         Destroy(ref shadowMoments);
         Destroy(ref fogDepth);
         Destroy(ref froxelScatter);

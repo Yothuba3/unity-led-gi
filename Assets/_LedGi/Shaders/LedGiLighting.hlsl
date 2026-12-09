@@ -78,6 +78,7 @@ float LedGiSpecularSharpen(float perceptualRoughness)
 // ---- Per-panel shadow maps ----
 TEXTURE2D_ARRAY(_LedGiShadowMaps);            // distance seen from the panel center (forward component, m)
 SamplerState ledgi_shadow_point_clamp_sampler;
+float4 _LedGiShadowRects[LEDGI_MAX_PANELS];     // part of its slice each shadow map fills (xy: scale of the uv, zw: largest uv inside it); a smaller map sits in a corner
 float4x4 _LedGiPanelShadowVP[LEDGI_MAX_PANELS];    // world -> shadow map clip space (w is the forward distance)
 float4 _LedGiShadowParams;                    // x: light size (m), y: tan(half field of view), z: depth bias (m), w: offset along the normal (m)
 float4 _LedGiShadowTaps;                      // x: blocker search samples, y: filter samples, z: panels darker than this skip the shadow test, w: pull-back of the shadow map's eye behind the panel (m)
@@ -96,7 +97,7 @@ float4 _LedGiPanelOrigins[LEDGI_MAX_PANELS];  // xyz: corner at UV (0,0)
 float4 _LedGiPanelAxesX[LEDGI_MAX_PANELS];    // xyz: direction of the edge along U, w: its length (m)
 float4 _LedGiPanelAxesY[LEDGI_MAX_PANELS];
 
-float4 _LedGiFlatParams;                      // x: number of panels that cast no shadows
+float4 _LedGiFlatParams;                      // x: number of flat panels that cast no shadows, z: 1 when the shared slot exists (some panel casts no shadows, flat or curved)
 float4 _LedGiFlatMargins[LEDGI_MAX_PANELS];   // x: how far around a panel's rectangle the read position is moved (m)
 float4 _LedGiFlatPlanes[LEDGI_MAX_PANELS];    // xyz: normal of the emitting side, w: -dot(normal, point on the panel)
 float4 _LedGiFlatOrigins[LEDGI_MAX_PANELS];   // xyz: corner at UV (0,0), w: how close to the panel's plane the read position is moved (m)
@@ -204,7 +205,7 @@ float LedGiPanelUnblocked(int panel, float3 positionWS)
     int count = min((int)_LedGiPanelClip.z, LEDGI_MAX_PANELS);
     for (int i = 0; i < count; i++)
     {
-        if (i == panel)
+        if (i == panel || _LedGiPanelOrigins[i].w > 0.0) // itself, or a curved panel (not a rectangle)
             continue;
         float3 ax = _LedGiPanelAxesX[i].xyz, ay = _LedGiPanelAxesY[i].xyz;
         float3 n = cross(ax, ay);
@@ -220,6 +221,13 @@ float LedGiPanelUnblocked(int panel, float3 positionWS)
         through *= 1.0 - saturate(inside / width * 0.5 + 0.5);
     }
     return through;
+}
+
+// Distance stored in a panel's shadow map. uv: 0 to 1 over the map, whatever its resolution.
+float LedGiShadowDistance(int panel, float2 uv)
+{
+    float4 rect = _LedGiShadowRects[panel];
+    return SAMPLE_TEXTURE2D_ARRAY_LOD(_LedGiShadowMaps, ledgi_shadow_point_clamp_sampler, min(saturate(uv) * rect.xy, rect.zw), panel, 0).r;
 }
 
 float LedGiPanelShadowMapHard(int panel, float3 positionWS);
@@ -253,7 +261,7 @@ float LedGiPanelShadowMapHard(int panel, float3 positionWS)
         return 1.0;
     if (_LedGiAtlasParams.z > 0.5)
         uv.y = 1.0 - uv.y;
-    float blocker = SAMPLE_TEXTURE2D_ARRAY_LOD(_LedGiShadowMaps, ledgi_shadow_point_clamp_sampler, uv, panel, 0).r;
+    float blocker = LedGiShadowDistance(panel, uv);
     return blocker >= clip.w - _LedGiShadowParams.z * 2.0 ? 1.0 : 0.0;
 }
 
@@ -287,7 +295,7 @@ float LedGiPanelShadowMap(int panel, float3 positionWS, float3 N, float angle)
     for (int i = 0; i < searchCount; i++)
     {
         float2 o = LedGiDisk(i, searchCount, angle) * searchRadius;
-        float d = SAMPLE_TEXTURE2D_ARRAY_LOD(_LedGiShadowMaps, ledgi_shadow_point_clamp_sampler, uv + o, panel, 0).r;
+        float d = LedGiShadowDistance(panel, uv + o);
         if (d < zr - bias)
         {
             blockerSum += d;
@@ -307,7 +315,7 @@ float LedGiPanelShadowMap(int panel, float3 positionWS, float3 N, float angle)
     for (int j = 0; j < filterCount; j++)
     {
         float2 o = LedGiDisk(j, filterCount, angle + 1.7) * filterRadius;
-        float d = SAMPLE_TEXTURE2D_ARRAY_LOD(_LedGiShadowMaps, ledgi_shadow_point_clamp_sampler, uv + o, panel, 0).r;
+        float d = LedGiShadowDistance(panel, uv + o);
         lit += d >= zr - bias ? 1.0 : 0.0;
     }
     return lit / filterCount;
@@ -323,7 +331,7 @@ float3 LedGiAtlasUVW(float3 uvw, int panel)
 // Number of light sources the volumes are read as: the panels that cast shadows, plus one for all the others.
 int LedGiSlotCount()
 {
-    return min((int)_LedGiPanelClip.y + (_LedGiFlatParams.x > 0.5 ? 1 : 0), LEDGI_MAX_PANELS);
+    return min((int)_LedGiPanelClip.y + (_LedGiFlatParams.z > 0.5 ? 1 : 0), LEDGI_MAX_PANELS);
 }
 
 // Where to read slot `slot`: its place in the packed volumes. The shared slot reads one of its two volumes (see LedGiFlatBehind).

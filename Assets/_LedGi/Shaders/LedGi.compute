@@ -13,6 +13,7 @@
 #pragma kernel VolumeUpdate
 #pragma kernel VolumeMerge
 #pragma kernel FogInject
+#pragma kernel WeightBake
 #pragma kernel ShadowMoments
 #pragma kernel FogIntegrate
 #pragma kernel BeamLineTable
@@ -394,8 +395,13 @@ float FogPanelDistance(int panel, float3 positionWS)
     float3 d = positionWS - _FogPanelOrigins[panel].xyz;
     float4 ax = _FogPanelAxesX[panel];
     float4 ay = _FogPanelAxesY[panel];
-    float3 onPanel = clamp(dot(d, ax.xyz), 0.0, ax.w) * ax.xyz + clamp(dot(d, ay.xyz), 0.0, ay.w) * ay.xyz;
-    return length(d - onPanel);
+    float x = dot(d, ax.xyz), y = dot(d, ay.xyz);
+    // off the rectangle, along its edges
+    float2 beside = float2(x - clamp(x, 0.0, ax.w), y - clamp(y, 0.0, ay.w));
+    // A curved panel (w > 0) is the box around it: the origin lies on its middle plane, w is its depth.
+    float depth = _FogPanelOrigins[panel].w;
+    float off = depth > 0.0 ? max(abs(dot(d, normalize(cross(ax.xyz, ay.xyz)))) - 0.5 * depth, 0.0) : length(d - x * ax.xyz - y * ay.xyz);
+    return length(float3(beside, off));
 }
 
 float4 _FogFlatMargins[FOG_MAX_PANELS]; // x: how far around a panel's rectangle the read position is moved (m)
@@ -467,7 +473,7 @@ float FogPanelUnblocked(int panel, float3 positionWS)
     int count = min((int)_FogSize.w, FOG_MAX_PANELS);
     for (int i = 0; i < count; i++)
     {
-        if (i == panel)
+        if (i == panel || _FogPanelOrigins[i].w > 0.0) // itself, or a curved panel (not a rectangle)
             continue;
         float3 ax = _FogPanelAxesX[i].xyz, ay = _FogPanelAxesY[i].xyz;
         float3 n = cross(ax, ay);
@@ -577,7 +583,7 @@ void FogInject(uint3 id : SV_DispatchThreadID)
             continue; // the fog exists inside the volume only
         inside += 1.0;
         int shadowSlots = (int)_FogShadow.w;
-        int panels = min(shadowSlots + (_FogFlatParams.x > 0.5 ? 1 : 0), FOG_MAX_PANELS);
+        int panels = min(shadowSlots + (_FogFlatParams.z > 0.5 ? 1 : 0), FOG_MAX_PANELS);
         for (int k = 0; k < panels; k++)
         {
             float vis = FogPanelVisibility(k, p, cell);
@@ -717,7 +723,8 @@ void BeamLineTable(uint3 id : SV_DispatchThreadID)
 // ---- The shadow maps made smaller for the fog ----
 Texture2DArray<float4> _MomentSrc;
 RWTexture2DArray<float2> _MomentDst;
-float4 _MomentParams; // x: source pixels per pixel along one side, y: far distance (where nothing was drawn)
+float4 _MomentParams; // x: source pixels per pixel along one side (a full-size map), y: far distance (where nothing was drawn)
+float4 _MomentRects[FOG_MAX_PANELS]; // per slice, x: source pixels per pixel along one side (a smaller map fills a corner of its slice), y: first row of the map
 
 [numthreads(8, 8, 1)]
 void ShadowMoments(uint3 id : SV_DispatchThreadID)
@@ -726,15 +733,68 @@ void ShadowMoments(uint3 id : SV_DispatchThreadID)
     _MomentDst.GetDimensions(width, height, slices);
     if (id.x >= width || id.y >= height)
         return;
-    int scale = max((int)_MomentParams.x, 1);
+    int scale = max((int)_MomentRects[id.z].x, 1);
+    int2 first = int2(0, (int)_MomentRects[id.z].y);
     float2 sum = 0.0;
     for (int y = 0; y < scale; y++)
     {
         for (int x = 0; x < scale; x++)
         {
-            float d = min(_MomentSrc.Load(int4(id.xy * scale + int2(x, y), id.z, 0)).r, _MomentParams.y);
+            float d = min(_MomentSrc.Load(int4(first + id.xy * scale + int2(x, y), id.z, 0)).r, _MomentParams.y);
             sum += float2(d, d * d);
         }
     }
     _MomentDst[id] = sum / (scale * scale);
+}
+
+// ---- Weights of one panel, for where it is now (LedGiStage.panelsFollowRenderers) ----
+// The same vector form factors as the bake (LedGiBuilder.Bake): 2 x 2 points per tile, mirrored for the voxels behind
+// the panel. No occlusion is baked into the stage's weights, so they depend on the positions only.
+RWTexture2D<float4> _WeightsOut;
+int _BakePanel;
+float4 _BakeOrigin;   // a point of the panel's plane
+float4 _BakeNormal;   // the way a flat panel faces; zero for a curved panel (no plane to mirror at)
+// The points every panel gives light from (LedGiPanelSamples): panel after panel, tile after tile, 4 points a tile, and
+// for each point its position and its area vector (world space; the vector's length is the area the point stands for).
+StructuredBuffer<float4> _PanelSamples;
+
+[numthreads(8, 8, 1)]
+void WeightBake(uint3 id : SV_DispatchThreadID)
+{
+    int panelCount = max(_PanelCount, 1);
+    int panelTilesX = _TileCountX / panelCount;
+    int voxels = _VolSizeX * _VolSizeY * _VolSizeZ;
+    if (id.x >= (uint)(panelTilesX * _TileCountY) || id.y >= (uint)voxels)
+        return;
+    int voxel = id.y;
+    int slice = _VolSizeX * _VolSizeY;
+    float3 center = float3(_VoxelCenters[voxel % _VolSizeX].x, _VoxelCenters[(voxel / _VolSizeX) % _VolSizeY].y, _VoxelCenters[voxel / slice].z);
+    int tileX = id.x % panelTilesX;
+    int tileY = id.x / panelTilesX;
+    // Behind a flat panel the weights are those of the mirrored position, turned back: the interpolation across the
+    // panel's plane stays right, and the receiver cuts the light behind the plane itself. A curved panel has no such
+    // plane: each of its points lights only what is in front of it.
+    float3 n = _BakeNormal.xyz;
+    float side = dot(n, center - _BakeOrigin.xyz);
+    float3 from = side < 0.0 ? center - 2.0 * side * n : center;
+    int first = (_BakePanel * panelTilesX * _TileCountY + (int)id.x) * 8;
+    float3 f = 0.0;
+    for (int s = 0; s < 4; s++)
+    {
+        float3 areaVector = _PanelSamples[first + s * 2 + 1].xyz;
+        float area = length(areaVector);
+        if (area <= 0.0)
+            continue; // the mesh does not cover this part of the tile
+        float3 d = _PanelSamples[first + s * 2].xyz - from;
+        float d2 = max(dot(d, d), 1e-8);
+        float3 w = d * rsqrt(d2);
+        float cosL = dot(areaVector, -w) / area;
+        if (cosL > 0.0)
+            f += w * (area * cosL / (3.14159265 * d2 + area));
+    }
+    // Mirror the direction back: the component along the panel normal passes through zero at the plane.
+    if (side < 0.0)
+        f -= 2.0 * dot(f, n) * n;
+    int k = tileY * _TileCountX + _BakePanel * panelTilesX + tileX;
+    _WeightsOut[int2((voxel % _WeightColumns) * (_TileCountX * _TileCountY) + k, voxel / _WeightColumns)] = float4(f, length(f));
 }

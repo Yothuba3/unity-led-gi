@@ -264,6 +264,133 @@ public static class LedGiGizmos
     }
 
     /// <summary>tiles: tile colors of all panels side by side (may be null). tileOffsetX: first tile column of this panel.</summary>
+    /// <summary>
+    /// A panel whose points were read from its mesh (LedGiPanelSamples, world space): the same as DrawPanel, laid on the
+    /// surface. Each tile is drawn as the flat piece through its points; a tile the mesh covers only partly is drawn
+    /// point by point.
+    /// </summary>
+    public static void DrawMeshPanel(Vector3[] positions, Vector3[] areas, int tilesX, int tilesY,
+        LedGiGizmoSettings s, Color[] tiles, int tilesWidth, int tileOffsetX, string label)
+    {
+        const int Per = LedGiPanelSamples.PerTile;
+        if (tilesX <= 0 || tilesY <= 0 || positions == null || areas == null || positions.Length < tilesX * tilesY * Per || areas.Length < tilesX * tilesY * Per)
+            return;
+        Gizmos.matrix = Matrix4x4.identity;
+        bool colors = s.tileColors && tiles != null && tilesWidth > 0;
+        float total = 0f;
+        int middle = -1;
+        float middleDistance = float.MaxValue;
+        Vector3 labelAt = Vector3.zero;
+        bool labelFound = false;
+        for (int tile = 0; tile < tilesX * tilesY; tile++)
+        {
+            int x = tile % tilesX, y = tile / tilesX, at = tile * Per;
+            Vector3 p0 = positions[at], p1 = positions[at + 1], p2 = positions[at + 2], p3 = positions[at + 3];
+            int covered = 0;
+            Vector3 area = Vector3.zero;
+            for (int k = 0; k < Per; k++)
+            {
+                covered += areas[at + k].sqrMagnitude > 0f ? 1 : 0;
+                area += areas[at + k];
+                total += areas[at + k].magnitude;
+            }
+            if (covered == 0 || area.sqrMagnitude < 1e-16f)
+                continue;
+            Vector3 n = area.normalized;
+            Color color = Color.black;
+            if (colors)
+            {
+                int i = tileOffsetX + x + y * tilesWidth;
+                Color c = i < tiles.Length ? tiles[i] : Color.black;
+                color = Display(new Vector3(c.r, c.g, c.b), s.exposure, 1f);
+            }
+            if (covered < Per)
+            {
+                // partly covered: a small square for each point the mesh covers
+                if (!colors)
+                    continue;
+                Gizmos.color = color;
+                for (int k = 0; k < Per; k++)
+                {
+                    float a = areas[at + k].magnitude;
+                    if (a <= 0f)
+                        continue;
+                    Vector3 facing = areas[at + k] / a;
+                    Gizmos.matrix = Matrix4x4.TRS(positions[at + k] + facing * 0.03f, Quaternion.LookRotation(facing), Vector3.one);
+                    Gizmos.DrawCube(Vector3.zero, new Vector3(Mathf.Sqrt(a) * 0.82f, Mathf.Sqrt(a) * 0.82f, 0.002f));
+                }
+                Gizmos.matrix = Matrix4x4.identity;
+                continue;
+            }
+            // the points lie a quarter of the tile in from its edges
+            Vector3 center = (p0 + p1 + p2 + p3) * 0.25f;
+            Vector3 edgeU = p1 + p3 - p0 - p2, edgeV = p2 + p3 - p0 - p1;
+            if (colors)
+            {
+                Gizmos.matrix = new Matrix4x4(edgeU, edgeV, n, new Vector4(center.x, center.y, center.z, 1f));
+                Gizmos.color = color;
+                Gizmos.DrawCube(new Vector3(0f, 0f, 0.03f), new Vector3(0.82f, 0.82f, 0.002f));
+                Gizmos.matrix = Matrix4x4.identity;
+            }
+            Vector3 lift = n * 0.02f;
+            Vector3 a00 = center - edgeU * 0.5f - edgeV * 0.5f + lift, a10 = a00 + edgeU, a01 = a00 + edgeV, a11 = a10 + edgeV;
+            // an edge of the tile with no (whole) tile beyond it is the outline of the panel
+            bool left = x == 0 || !Whole(areas, tile - 1), right = x == tilesX - 1 || !Whole(areas, tile + 1);
+            bool below = y == 0 || !Whole(areas, tile - tilesX), above = y == tilesY - 1 || !Whole(areas, tile + tilesX);
+            Edge(a00, a01, left, s);
+            Edge(a00, a10, below, s);
+            if (right)
+                Edge(a10, a11, true, s);
+            if (above)
+                Edge(a01, a11, true, s);
+            if (!labelFound || (left && above))
+            {
+                labelFound = true;
+                labelAt = a01;
+            }
+            float distance = new Vector2(x + 0.5f - tilesX * 0.5f, y + 0.5f - tilesY * 0.5f).sqrMagnitude;
+            if (distance < middleDistance)
+            {
+                middleDistance = distance;
+                middle = tile;
+            }
+        }
+        if (s.panelOutline && labelFound)
+        {
+            UnityEditor.Handles.color = PanelColor;
+            UnityEditor.Handles.Label(labelAt, label + "  " + tilesX + " x " + tilesY + " tiles");
+        }
+        if (s.panelNormal && middle >= 0)
+        {
+            int at = middle * Per;
+            Vector3 center = (positions[at] + positions[at + 1] + positions[at + 2] + positions[at + 3]) * 0.25f;
+            Vector3 n = (areas[at] + areas[at + 1] + areas[at + 2] + areas[at + 3]).normalized;
+            float length = Mathf.Sqrt(total) * 0.15f;
+            Gizmos.color = PanelColor;
+            Gizmos.DrawLine(center, center + n * length);
+            UnityEditor.Handles.color = PanelColor;
+            UnityEditor.Handles.ConeHandleCap(0, center + n * length, Quaternion.LookRotation(n), length * 0.15f, EventType.Repaint);
+        }
+    }
+
+    private static bool Whole(Vector3[] areas, int tile)
+    {
+        for (int k = 0; k < LedGiPanelSamples.PerTile; k++)
+        {
+            if (areas[tile * LedGiPanelSamples.PerTile + k].sqrMagnitude <= 0f)
+                return false;
+        }
+        return true;
+    }
+
+    private static void Edge(Vector3 a, Vector3 b, bool outline, LedGiGizmoSettings s)
+    {
+        if (outline ? !s.panelOutline : !s.tileGrid)
+            return;
+        Gizmos.color = outline ? PanelColor : GridColor;
+        Gizmos.DrawLine(a, b);
+    }
+
     public static void DrawPanel(Vector3 origin, Vector3 axisX, Vector3 axisY, Vector3 normal, int tilesX, int tilesY,
         LedGiGizmoSettings s, Color[] tiles, int tilesWidth, int tileOffsetX, string label)
     {

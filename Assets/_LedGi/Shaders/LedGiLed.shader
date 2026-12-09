@@ -1,9 +1,11 @@
 Shader "LedGi/Led"
 {
-    // The LED panel itself. Shows the image as it is.
+    // The LED panel itself. Shows the image as it is on its front, and a plain dark colour on its back (a panel
+    // gives light from its front only).
     Properties
     {
         _Gain ("Display Gain", Range(0, 4)) = 1
+        _BackColor ("Back Color", Color) = (0.01, 0.01, 0.012, 1)
     }
 
     SubShader
@@ -15,6 +17,7 @@ Shader "LedGi/Led"
 
         CBUFFER_START(UnityPerMaterial)
             float _Gain;
+            float4 _BackColor;
         CBUFFER_END
 
         TEXTURE2D(_LedGiVideo);
@@ -45,14 +48,17 @@ Shader "LedGi/Led"
         {
             Name "ForwardLit"
             Tags { "LightMode" = "UniversalForward" }
+            Cull Off
 
             HLSLPROGRAM
             #pragma target 4.5
             #pragma vertex Vert
             #pragma fragment Frag
 
-            half4 Frag(Varyings input) : SV_Target
+            half4 Frag(Varyings input, bool front : SV_IsFrontFace) : SV_Target
             {
+                if (!front)
+                    return half4(_BackColor.rgb, 1.0);
                 float3 c = SAMPLE_TEXTURE2D_LOD(_LedGiVideo, ledgi_linear_clamp_sampler, input.uv, 0).rgb;
                 return half4(c * _Gain, 1.0);
             }
@@ -103,6 +109,7 @@ Shader "LedGi/Led"
         {
             Name "DepthOnly"
             Tags { "LightMode" = "DepthOnly" }
+            Cull Off
             ZWrite On
             ColorMask R
 
