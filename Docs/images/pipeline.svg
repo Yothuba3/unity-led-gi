@@ -1,0 +1,147 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1080 566" width="1080" height="566" font-family="-apple-system, 'Segoe UI', Helvetica, Arial, sans-serif">
+<title>How LED Panel GI works</title>
+<defs>
+  <linearGradient id="video" x1="0" y1="0" x2="1" y2="1">
+    <stop offset="0" stop-color="#3b6cff"/><stop offset="0.55" stop-color="#8b5cff"/><stop offset="1" stop-color="#29c7e8"/>
+  </linearGradient>
+  <linearGradient id="depth" x1="0" y1="0" x2="0" y2="1">
+    <stop offset="0" stop-color="#1a2540"/><stop offset="1" stop-color="#93a7d6"/>
+  </linearGradient>
+  <radialGradient id="ball" cx="0.32" cy="0.3" r="0.8">
+    <stop offset="0" stop-color="#b9a6ff"/><stop offset="0.45" stop-color="#4f6ee8"/><stop offset="1" stop-color="#0b1020"/>
+  </radialGradient>
+  <radialGradient id="soft" cx="0.5" cy="0.5" r="0.5">
+    <stop offset="0" stop-color="#05070d" stop-opacity="0.95"/><stop offset="1" stop-color="#05070d" stop-opacity="0"/>
+  </radialGradient>
+  <linearGradient id="floor" x1="0" y1="0" x2="1" y2="0">
+    <stop offset="0" stop-color="#3b55b8"/><stop offset="1" stop-color="#6d4fd0"/>
+  </linearGradient>
+  <marker id="arrow" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+    <path d="M0 0.8 L9 5 L0 9.2 Z" fill="#5b8cff"/>
+  </marker>
+  <clipPath id="fogclip"><rect x="-32" y="-18" width="64" height="36" rx="3"/></clipPath>
+</defs>
+<rect x="0.5" y="0.5" width="1079" height="565" rx="14" fill="#05070d" stroke="#1a2236"/>
+<text x="20" y="136" font-size="12" letter-spacing="1.4" fill="#5f6f93">EVERY FRAME</text>
+<text x="228" y="360" font-size="12" letter-spacing="1.4" fill="#5f6f93">SHADOWS</text>
+<text x="686" y="66" font-size="12" letter-spacing="1.4" fill="#5f6f93">ONCE, OR WHEN A PANEL MOVES</text>
+<path d="M209 212 H227" fill="none" stroke="#5b8cff" stroke-width="1.6" stroke-linejoin="round" marker-end="url(#arrow)"/>
+<path d="M423 212 H441" fill="none" stroke="#5b8cff" stroke-width="1.6" stroke-linejoin="round" marker-end="url(#arrow)"/>
+<path d="M637 212 H655" fill="none" stroke="#5b8cff" stroke-width="1.6" stroke-linejoin="round" marker-end="url(#arrow)"/>
+<path d="M851 212 H869" fill="none" stroke="#5b8cff" stroke-width="1.6" stroke-linejoin="round" marker-end="url(#arrow)"/>
+<path d="M540 100 V143" fill="none" stroke="#5b8cff" stroke-width="1.6" stroke-linejoin="round" marker-end="url(#arrow)"/>
+<path d="M754 279 V367" fill="none" stroke="#5b8cff" stroke-width="1.6" stroke-linejoin="round" marker-end="url(#arrow)"/>
+<path d="M429 436 H649" fill="none" stroke="#5b8cff" stroke-width="1.6" stroke-linejoin="round" marker-end="url(#arrow)"/>
+<path d="M326 503 V532 H968 V505" fill="none" stroke="#5b8cff" stroke-width="1.6" stroke-linejoin="round" marker-end="url(#arrow)"/>
+<path d="M968 369 V281" fill="none" stroke="#5b8cff" stroke-width="1.6" stroke-linejoin="round" marker-end="url(#arrow)"/>
+<rect x="20.0" y="150.0" width="184" height="124" rx="10" fill="#0b1020" stroke="#26324f"/>
+<text x="112" y="241" text-anchor="middle" font-size="17" font-weight="600" fill="#e8eefc">LED video</text>
+<text x="112" y="261" text-anchor="middle" font-size="13" fill="#93a3c4">1920 &#215; 1080 per panel</text>
+<g transform="translate(112 187) scale(1.18)"><rect x="-32" y="-18" width="64" height="36" rx="3" fill="url(#video)"/></g>
+<rect x="234.0" y="150.0" width="184" height="124" rx="10" fill="#0b1020" stroke="#26324f"/>
+<text x="326" y="241" text-anchor="middle" font-size="17" font-weight="600" fill="#e8eefc">Tile colors</text>
+<text x="326" y="261" text-anchor="middle" font-size="13" fill="#93a3c4">e.g. 16 &#215; 9 averages</text>
+<g transform="translate(326 187) scale(1.18)">
+<rect x="-32" y="-18" width="7" height="8" rx="1" fill="#3b6cff"/>
+<rect x="-24" y="-18" width="7" height="8" rx="1" fill="#4869ff"/>
+<rect x="-16" y="-18" width="7" height="8" rx="1" fill="#5567ff"/>
+<rect x="-8" y="-18" width="7" height="8" rx="1" fill="#6264ff"/>
+<rect x="0" y="-18" width="7" height="8" rx="1" fill="#6f62ff"/>
+<rect x="8" y="-18" width="7" height="8" rx="1" fill="#7b5fff"/>
+<rect x="16" y="-18" width="7" height="8" rx="1" fill="#885dff"/>
+<rect x="24" y="-18" width="7" height="8" rx="1" fill="#7c6dfb"/>
+<rect x="-32" y="-9" width="7" height="8" rx="1" fill="#4d68ff"/>
+<rect x="-24" y="-9" width="7" height="8" rx="1" fill="#5a66ff"/>
+<rect x="-16" y="-9" width="7" height="8" rx="1" fill="#6763ff"/>
+<rect x="-8" y="-9" width="7" height="8" rx="1" fill="#7461ff"/>
+<rect x="0" y="-9" width="7" height="8" rx="1" fill="#815eff"/>
+<rect x="8" y="-9" width="7" height="8" rx="1" fill="#8761fe"/>
+<rect x="16" y="-9" width="7" height="8" rx="1" fill="#7376f9"/>
+<rect x="24" y="-9" width="7" height="8" rx="1" fill="#608bf5"/>
+<rect x="-32" y="0" width="7" height="8" rx="1" fill="#6065ff"/>
+<rect x="-24" y="0" width="7" height="8" rx="1" fill="#6d62ff"/>
+<rect x="-16" y="0" width="7" height="8" rx="1" fill="#7a5fff"/>
+<rect x="-8" y="0" width="7" height="8" rx="1" fill="#865dff"/>
+<rect x="0" y="0" width="7" height="8" rx="1" fill="#7e6afc"/>
+<rect x="8" y="0" width="7" height="8" rx="1" fill="#6b7ff8"/>
+<rect x="16" y="0" width="7" height="8" rx="1" fill="#5894f3"/>
+<rect x="24" y="0" width="7" height="8" rx="1" fill="#45a9ee"/>
+<rect x="-32" y="9" width="7" height="8" rx="1" fill="#7261ff"/>
+<rect x="-24" y="9" width="7" height="8" rx="1" fill="#7f5eff"/>
+<rect x="-16" y="9" width="7" height="8" rx="1" fill="#895eff"/>
+<rect x="-8" y="9" width="7" height="8" rx="1" fill="#7673fa"/>
+<rect x="0" y="9" width="7" height="8" rx="1" fill="#6388f6"/>
+<rect x="8" y="9" width="7" height="8" rx="1" fill="#509df1"/>
+<rect x="16" y="9" width="7" height="8" rx="1" fill="#3cb2ed"/>
+<rect x="24" y="9" width="7" height="8" rx="1" fill="#29c7e8"/>
+</g>
+<rect x="406.0" y="28.0" width="268" height="68" rx="10" fill="#0b1020" stroke="#26324f"/>
+<g transform="translate(424 44) scale(1.15)">
+<rect x="0" y="0" width="6" height="6" rx="1" fill="#5b8cff" fill-opacity="0.18"/>
+<rect x="8" y="0" width="6" height="6" rx="1" fill="#5b8cff" fill-opacity="0.82"/>
+<rect x="16" y="0" width="6" height="6" rx="1" fill="#5b8cff" fill-opacity="0.54"/>
+<rect x="24" y="0" width="6" height="6" rx="1" fill="#5b8cff" fill-opacity="0.27"/>
+<rect x="32" y="0" width="6" height="6" rx="1" fill="#5b8cff" fill-opacity="0.91"/>
+<rect x="40" y="0" width="6" height="6" rx="1" fill="#5b8cff" fill-opacity="0.64"/>
+<rect x="0" y="8" width="6" height="6" rx="1" fill="#5b8cff" fill-opacity="0.45"/>
+<rect x="8" y="8" width="6" height="6" rx="1" fill="#5b8cff" fill-opacity="0.18"/>
+<rect x="16" y="8" width="6" height="6" rx="1" fill="#5b8cff" fill-opacity="0.82"/>
+<rect x="24" y="8" width="6" height="6" rx="1" fill="#5b8cff" fill-opacity="0.54"/>
+<rect x="32" y="8" width="6" height="6" rx="1" fill="#5b8cff" fill-opacity="0.27"/>
+<rect x="40" y="8" width="6" height="6" rx="1" fill="#5b8cff" fill-opacity="0.91"/>
+<rect x="0" y="16" width="6" height="6" rx="1" fill="#5b8cff" fill-opacity="0.73"/>
+<rect x="8" y="16" width="6" height="6" rx="1" fill="#5b8cff" fill-opacity="0.45"/>
+<rect x="16" y="16" width="6" height="6" rx="1" fill="#5b8cff" fill-opacity="0.18"/>
+<rect x="24" y="16" width="6" height="6" rx="1" fill="#5b8cff" fill-opacity="0.82"/>
+<rect x="32" y="16" width="6" height="6" rx="1" fill="#5b8cff" fill-opacity="0.54"/>
+<rect x="40" y="16" width="6" height="6" rx="1" fill="#5b8cff" fill-opacity="0.27"/>
+<rect x="0" y="24" width="6" height="6" rx="1" fill="#5b8cff" fill-opacity="1.00"/>
+<rect x="8" y="24" width="6" height="6" rx="1" fill="#5b8cff" fill-opacity="0.73"/>
+<rect x="16" y="24" width="6" height="6" rx="1" fill="#5b8cff" fill-opacity="0.45"/>
+<rect x="24" y="24" width="6" height="6" rx="1" fill="#5b8cff" fill-opacity="0.18"/>
+<rect x="32" y="24" width="6" height="6" rx="1" fill="#5b8cff" fill-opacity="0.82"/>
+<rect x="40" y="24" width="6" height="6" rx="1" fill="#5b8cff" fill-opacity="0.54"/>
+</g>
+<text x="492" y="59" font-size="17" font-weight="600" fill="#e8eefc">Weights</text>
+<text x="492" y="79" font-size="13" fill="#93a3c4">voxel &#215; tile form factors</text>
+<rect x="448.0" y="150.0" width="184" height="124" rx="10" fill="#0b1020" stroke="#26324f"/>
+<text x="540" y="241" text-anchor="middle" font-size="17" font-weight="600" fill="#e8eefc">Volume update</text>
+<text x="540" y="261" text-anchor="middle" font-size="13" fill="#93a3c4">compute shader</text>
+<text x="540" y="195" text-anchor="middle" font-size="22" fill="#8fb2ff" font-style="italic">&#931; weight &#215; color</text>
+<rect x="662.0" y="150.0" width="184" height="124" rx="10" fill="#0b1020" stroke="#26324f"/>
+<text x="754" y="241" text-anchor="middle" font-size="17" font-weight="600" fill="#e8eefc">L1 SH volume</text>
+<text x="754" y="261" text-anchor="middle" font-size="13" fill="#93a3c4">3 RGBA 3D textures</text>
+<g transform="translate(754 187) scale(1.18)">
+<circle cx="-28" cy="-13" r="3.4" fill="#3b6cff"/>
+<circle cx="-14" cy="-13" r="3.4" fill="#5467ff"/>
+<circle cx="0" cy="-13" r="3.4" fill="#6e62ff"/>
+<circle cx="14" cy="-13" r="3.4" fill="#875dff"/>
+<circle cx="28" cy="-13" r="3.4" fill="#6a80f7"/>
+<circle cx="-28" cy="0" r="3.4" fill="#5168ff"/>
+<circle cx="-14" cy="0" r="3.4" fill="#6a63ff"/>
+<circle cx="0" cy="0" r="3.4" fill="#845dff"/>
+<circle cx="14" cy="0" r="3.4" fill="#707af9"/>
+<circle cx="28" cy="0" r="3.4" fill="#4aa3f0"/>
+<circle cx="-28" cy="13" r="3.4" fill="#6763ff"/>
+<circle cx="-14" cy="13" r="3.4" fill="#805eff"/>
+<circle cx="0" cy="13" r="3.4" fill="#7574fa"/>
+<circle cx="14" cy="13" r="3.4" fill="#4f9df1"/>
+<circle cx="28" cy="13" r="3.4" fill="#29c7e8"/>
+<rect x="-37" y="-22" width="74" height="44" rx="4" fill="none" stroke="#33415f" stroke-dasharray="3 3"/></g>
+<rect x="876.0" y="150.0" width="184" height="124" rx="10" fill="#0b1020" stroke="#26324f"/>
+<text x="968" y="241" text-anchor="middle" font-size="17" font-weight="600" fill="#e8eefc">Surfaces</text>
+<text x="968" y="261" text-anchor="middle" font-size="13" fill="#93a3c4">3 texture reads</text>
+<g transform="translate(968 187) scale(1.18)"><ellipse cx="2" cy="17" rx="22" ry="3.5" fill="#1a2440"/><circle cx="0" cy="0" r="17" fill="url(#ball)"/></g>
+<rect x="228.0" y="374.0" width="196" height="124" rx="10" fill="#0b1020" stroke="#26324f"/>
+<text x="326" y="465" text-anchor="middle" font-size="17" font-weight="600" fill="#e8eefc">Shadow map per panel</text>
+<text x="326" y="485" text-anchor="middle" font-size="13" fill="#93a3c4">seen from the panel</text>
+<g transform="translate(326 411) scale(1.18)"><rect x="-32" y="-18" width="64" height="36" rx="3" fill="url(#depth)"/><rect x="-20" y="-8" width="9" height="26" fill="#0d1428"/><rect x="-6" y="-2" width="7" height="20" fill="#141d38"/><circle cx="15" cy="6" r="8" fill="#0f1830"/></g>
+<rect x="656.0" y="374.0" width="196" height="124" rx="10" fill="#0b1020" stroke="#26324f"/>
+<text x="754" y="465" text-anchor="middle" font-size="17" font-weight="600" fill="#e8eefc">Fog</text>
+<text x="754" y="485" text-anchor="middle" font-size="13" fill="#93a3c4">camera-aligned grid</text>
+<g transform="translate(754 411) scale(1.18)"><rect x="-32" y="-18" width="64" height="36" rx="3" fill="#0a0f20"/><g clip-path="url(#fogclip)"><polygon points="-30,-18 -18,-18 -2,18 -24,18" fill="#5b8cff" fill-opacity="0.45"/><polygon points="-8,-18 2,-18 22,18 4,18" fill="#8b5cff" fill-opacity="0.42"/><polygon points="12,-18 20,-18 44,18 30,18" fill="#29c7e8" fill-opacity="0.38"/></g></g>
+<rect x="870.0" y="374.0" width="196" height="124" rx="10" fill="#0b1020" stroke="#26324f"/>
+<text x="968" y="465" text-anchor="middle" font-size="17" font-weight="600" fill="#e8eefc">Screen-space shadows</text>
+<text x="968" y="485" text-anchor="middle" font-size="13" fill="#93a3c4">mask or ratio</text>
+<g transform="translate(968 411) scale(1.18)"><rect x="-32" y="-18" width="64" height="36" rx="3" fill="url(#floor)"/><ellipse cx="-6" cy="4" rx="22" ry="11" fill="url(#soft)"/><ellipse cx="18" cy="-6" rx="12" ry="7" fill="url(#soft)"/><rect x="-32" y="-18" width="64" height="36" rx="3" fill="none" stroke="#33415f"/></g>
+</svg>
