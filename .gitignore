@@ -21,10 +21,10 @@
 *.mdb
 crashlytics-build.properties
 
-# Development tooling that is not part of the sample (recording, image and video export, timing)
-/Assets/_LedGiSample/Dev/
-/Assets/_LedGiSample/Dev.meta
-/Assets/_LedGiSample/Editor/Dev/
-/Assets/_LedGiSample/Editor/Dev.meta
-/Assets/_LedGiSample/Scenes/LedGiSampleSetRec.unity
-/Assets/_LedGiSample/Scenes/LedGiSampleSetRec.unity.meta
+# Development tooling that is not part of the project (recording, image and video export, timing)
+/Assets/_LedGi/Dev/
+/Assets/_LedGi/Dev.meta
+/Assets/_LedGi/Editor/Dev/
+/Assets/_LedGi/Editor/Dev.meta
+/Assets/_LedGi/Demo/Scenes/LedGiSetRec.unity
+/Assets/_LedGi/Demo/Scenes/LedGiSetRec.unity.meta
