@@ -20,8 +20,10 @@ Shader "LedGi/Led"
             float4 _BackColor;
         CBUFFER_END
 
+        // Set by the stage for each panel: the panel's own image, or the target the test pattern is drawn into.
         TEXTURE2D(_LedGiVideo);
         SamplerState ledgi_linear_clamp_sampler;
+        float _LedGiVideoDim; // 1 - brightness of the panel (0 for the test pattern, which is dimmed where it is drawn)
 
         struct Attributes
         {
@@ -47,7 +49,8 @@ Shader "LedGi/Led"
         Pass
         {
             Name "ForwardLit"
-            Tags { "LightMode" = "UniversalForward" }
+            // UniversalForwardOnly: drawn by the forward renderers, and after the deferred lighting by the deferred ones.
+            Tags { "LightMode" = "UniversalForwardOnly" }
             Cull Off
 
             HLSLPROGRAM
@@ -59,8 +62,8 @@ Shader "LedGi/Led"
             {
                 if (!front)
                     return half4(_BackColor.rgb, 1.0);
-                float3 c = SAMPLE_TEXTURE2D_LOD(_LedGiVideo, ledgi_linear_clamp_sampler, input.uv, 0).rgb;
-                return half4(c * _Gain, 1.0);
+                float3 c = SAMPLE_TEXTURE2D(_LedGiVideo, ledgi_linear_clamp_sampler, input.uv).rgb;
+                return half4(max(c, 0.0) * (_Gain * (1.0 - _LedGiVideoDim)), 1.0);
             }
             ENDHLSL
         }

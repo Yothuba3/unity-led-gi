@@ -19,6 +19,7 @@
 #pragma kernel BeamLineTable
 #pragma kernel TileMerge
 #pragma kernel VolumeUpdateDirect
+#pragma kernel Image
 
 RWTexture2D<float4> _Dst;
 Texture2D<float4> _Src;
@@ -1062,4 +1063,23 @@ void WeightBake(uint3 id : SV_DispatchThreadID)
         f -= 2.0 * dot(f, n) * n;
     int k = tileY * _TileCountX + _BakePanel * panelTilesX + tileX;
     _WeightsOut[int2((voxel % _WeightColumns) * (_TileCountX * _TileCountY) + k, voxel / _WeightColumns)] = float4(f, length(f));
+}
+
+// A panel's own image (a texture, or a render texture that something else draws into) copied into the panel's video
+// target, which the tile colors are averaged from. The read is a filtered one, at the mip level that brings the image
+// down to the size of the target when the image has mip levels.
+Texture2D<float4> _Image;
+float4 _ImageParams; // x: mip level, y: brightness
+
+[numthreads(8, 8, 1)]
+void Image(uint3 id : SV_DispatchThreadID)
+{
+    uint w, h;
+    _Dst.GetDimensions(w, h);
+    if (id.x >= w || id.y >= h)
+        return;
+
+    float2 uv = (id.xy + 0.5) / float2(w, h);
+    float3 c = _Image.SampleLevel(sampler_trilinear_clamp, uv, _ImageParams.x).rgb;
+    _Dst[id.xy] = float4(max(c, 0.0) * _ImageParams.y, 1.0);
 }

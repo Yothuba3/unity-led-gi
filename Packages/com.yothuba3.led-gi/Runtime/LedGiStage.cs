@@ -29,6 +29,8 @@ public sealed class LedGiStage : MonoBehaviour
         public Vector3 normal;
         [Tooltip("Renderer that shows the panel image. Also used to detect that the panel has been moved since the bake.")]
         public Renderer renderer;
+        [Tooltip("Image shown on this panel: a texture, or a render texture that something else draws into (a Video Player, a camera). None: the test pattern.")]
+        [HideInInspector] public Texture image;
         [Tooltip("Brightness of this panel's image (0 to 1, for checking one panel at a time).")]
         [HideInInspector, Range(0f, 1f)] public float brightness = 1f;
         [Tooltip("Objects block this panel's light (on surfaces and in the fog). Costs one volume and one shadow map. Off: no shadow map, and the panel shares its volumes (two in all) with every other panel without shadows, so it adds no cost per frame beyond its tiles. Its light is still cut off behind it.")]
@@ -706,6 +708,7 @@ public sealed class LedGiStage : MonoBehaviour
         }
     }
     private int kPattern;
+    private int kImage;
     private int kDownsample;
     private int kTileAverage;
     private int kVolumeUpdate;
@@ -1301,11 +1304,56 @@ public sealed class LedGiStage : MonoBehaviour
             SetPanelGain(i, gain);
     }
 
-    /// <summary>Generates the test image (in production each panel image comes here).</summary>
+    /// <summary>The image of panel (a texture, or a render texture), or null for the test pattern.</summary>
+    public Texture GetPanelImage(int panel)
+    {
+        return panel >= 0 && panel < panels.Count ? panels[panel].image : null;
+    }
+
+    /// <summary>Shows image on panel in place of the test pattern (null: the test pattern again). Can be called every frame.</summary>
+    public void SetPanelImage(int panel, Texture image)
+    {
+        if (panel >= 0 && panel < panels.Count)
+            panels[panel].image = image;
+    }
+
+    /// <summary>
+    /// The image can be read this frame: a 2D texture, and for a render texture one that exists already (a Video Player
+    /// creates its target when it starts). Until then the panel is black.
+    /// </summary>
+    public static bool ImageReady(Texture image)
+    {
+        if (image == null || image.dimension != TextureDimension.Tex2D)
+            return false;
+        var rt = image as RenderTexture;
+        return rt == null || rt.IsCreated();
+    }
+
+    /// <summary>Fills the video target of every panel: with the panel's own image, or with the test pattern.</summary>
     public void AppendPattern(CommandBuffer c)
     {
         for (int i = 0; i < targets.Count; i++)
         {
+            Texture image = i < panels.Count ? panels[i].image : null;
+            if (image != null)
+            {
+                if (ImageReady(image))
+                {
+                    // the mip level that brings the image down to the target (0 for an image without mip levels)
+                    float scale = Mathf.Max((float)image.width / VideoWidth, (float)image.height / VideoHeight);
+                    float lod = Mathf.Clamp(Mathf.Log(Mathf.Max(scale, 1f), 2f), 0f, Mathf.Max(image.mipmapCount - 1, 0));
+                    c.SetComputeVectorParam(compute, "_ImageParams", new Vector4(lod, GetPanelGain(i), 0f, 0f));
+                    c.SetComputeTextureParam(compute, kImage, "_Image", image);
+                    c.SetComputeTextureParam(compute, kImage, "_Dst", targets[i].video);
+                    c.DispatchCompute(compute, kImage, Groups(VideoWidth, 8), Groups(VideoHeight, 8), 1);
+                }
+                else
+                {
+                    c.SetRenderTarget(targets[i].video);
+                    c.ClearRenderTarget(false, true, Color.clear);
+                }
+                continue;
+            }
             c.SetComputeIntParam(compute, "_PatternMode", patternMode);
             c.SetComputeFloatParam(compute, "_PatternTime", patternTime);
             c.SetComputeVectorParam(compute, "_PatternPixel", new Vector4(960f, 400f, 0.05f, 0f));
@@ -1511,7 +1559,11 @@ public sealed class LedGiStage : MonoBehaviour
         {
             if (panels[i].renderer == null)
                 continue;
-            block.SetTexture("_LedGiVideo", targets[i].video);
+            // A panel with an image of its own shows that image as it is (at its full resolution); the video target
+            // holds the copy the tile colors are averaged from. The brightness is already in the target, not in the image.
+            bool own = ImageReady(panels[i].image);
+            block.SetTexture("_LedGiVideo", own ? panels[i].image : targets[i].video);
+            block.SetFloat("_LedGiVideoDim", own ? 1f - GetPanelGain(i) : 0f);
             panels[i].renderer.SetPropertyBlock(block);
         }
     }
@@ -2073,6 +2125,7 @@ public sealed class LedGiStage : MonoBehaviour
             }
         }
         kPattern = compute.FindKernel("Pattern");
+        kImage = compute.FindKernel("Image");
         kDownsample = compute.FindKernel("Downsample");
         kTileAverage = compute.FindKernel("TileAverage");
         kVolumeUpdate = compute.FindKernel("VolumeUpdate");
