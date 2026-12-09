@@ -78,7 +78,7 @@ https://github.com/user-attachments/assets/1627cd92-002b-4a49-9968-a7233eac6567
 
 Receivers read the volume instead of the image, so the cost on the receiving side does not depend on the video resolution or on the number of tiles.
 
-- Each panel shows a texture or a render texture of its own, so whatever draws into a render texture (a Video Player, a camera) can drive the light. A panel without one shows a built-in test pattern.
+- Each panel shows a texture or a render texture of its own, so whatever draws into a render texture (a Video Player, a camera) can drive the light. The image can come from the stage or the panel material; without either, the panel shows a built-in test pattern.
 - The point and spot lights of the scene light the fog too, and spot lights draw sharp beams with shadows and gobos.
 - The sample surface shader also receives the regular URP lights, so the LED light can be mixed with point and spot lights.
 
@@ -145,14 +145,22 @@ An object receives the LED light through its shader.
 
 Each panel has an **Image** field in the **Panels** list. Assign a texture, or a render texture that something else draws into: a Video Player with **Render Mode > Render Texture**, a camera, a blit of your own.
 
-From a script, set it with `stage.SetPanelImage(index, texture)` (or `stage.panels[index].image`). It can change every frame.
+The source is chosen in this order:
+
+1. **Image** on the stage, if assigned. If it is not ready, the panel stays black.
+2. Otherwise, the main texture of the renderer's shared material, if it has one. If it is not ready, the panel stays black.
+3. Otherwise, the test pattern chosen in **Pattern**.
+
+The main texture is the property marked `[MainTexture]`, or, if none is marked, `_BaseMap`, then `_MainTex`. In **LedGi/Led** it is the material's **Image** slot. The material shows that image even without a stage.
+
+From a script, set the stage image with `stage.SetPanelImage(index, texture)` (or `stage.panels[index].image`). It can change every frame. `stage.GetPanelSourceImage(index)` returns the selected texture, or null for the test pattern.
+
+The main texture's **Tiling** and **Offset** on the material apply to both stage and material images, for the display and the light. Outside UV 0 to 1, each axis uses the source texture's wrap mode: Repeat, Clamp, Mirror or Mirror Once. The test pattern ignores tiling and offset.
 
 - The panel shows the image at its own resolution. The light is worked out from a copy reduced to 1920 x 1080, so the size of the image does not change the cost.
-- The stage only reads the texture. Playing a video file, scaling and cropping are left to whatever fills it.
-- A render texture that does not exist yet leaves the panel black until it does (a Video Player creates its target when it starts). Only 2D textures are read.
-- With a shader other than **LedGi/Led** on the panel, the image still drives the light, but showing it is up to that shader.
-
-A panel without an image shows the test pattern chosen in **Pattern**.
+- The stage only reads the texture. Playing a video file is left to whatever fills it.
+- A render texture that does not exist yet leaves the panel black until it does (a Video Player creates its target when it starts), whether it is on the stage or on the material. Only 2D textures are read.
+- With another shader on the panel, the stage overrides its main texture for a stage image or the test pattern. The shader must sample that property and its tiling / offset to show the same image. Brightness needs support for `_LedGiVideoDim`. Shaders that read `_LedGiVideo` still receive the shown texture; `_LedGiVideoST` gives its tiling and offset.
 
 ### 6. Shadows and fog
 
@@ -175,8 +183,8 @@ The weights are saved as an asset next to the scene (`LedGi_<scene name>Weights.
 
 The header shows what the current settings cost: tile count, voxel count, size of the weights and the number of weight reads per update. Warnings appear below it, each with the button that fixes it. Every field has a tooltip.
 
-- **Panels**: one box per panel: its renderer, the shape read from its mesh, whether it casts shadows, the size of its shadow map, whether its light is worked out without weights (**Moving**), its brightness and its image. Panels are added and removed here.
-- **Pattern**: the test image of the panels that have no image of their own.
+- **Panels**: one box per panel: its renderer, the shape read from its mesh, whether it casts shadows, the size of its shadow map, whether its light is worked out without weights (**Moving**), its brightness and its image. An empty **Image** uses the material texture, then the test pattern. The label beside the field shows the image size and says **Mat** when it comes from the material (the tooltip says **Material image**). Panels are added and removed here.
+- **Pattern**: the test image of the panels with no stage image and no material image.
 - **Lighting > Receiver Mode**: how surfaces read the LED light and its shadows: per-panel volumes with the shadow mask, or the merged volume with the shadow ratio (step 6 of [How it works](#how-it-works)). The fog is not affected by this setting.
 - **Shadows**: the shadow maps and the screen-space pass.
 - **Fog**: turn on **Enabled** and it is added to every camera. The fog exists inside the irradiance volume only. The grid size, the regular lights and the spot beams are set here.
@@ -305,7 +313,7 @@ For a Custom Function node of your own, the functions are in `Shaders/LedGiShade
 
 <img src="Docs/images/sample_basic.jpg" width="640" alt="The Basic Stage sample: an LED wall showing a texture, a side panel and a few objects">
 
-In the Package Manager, select **LED Panel GI**, open the **Samples** tab and import **Basic Stage**. It is a small scene that needs no bake: an LED wall that shows a texture, a side panel with the test pattern, fog, and objects with `LedGi/Surface` and with a Shader Graph material.
+In the Package Manager, select **LED Panel GI**, open the **Samples** tab and import **Basic Stage**. It is a small scene that needs no bake: an LED wall with a stage image, a side panel with the test pattern, a small panel with a material image tiled 2 x 1, fog, and objects with `LedGi/Surface` and with a Shader Graph material.
 
 ### The demo project
 
@@ -554,7 +562,7 @@ In the demo project (`Assets/_LedGi`):
 
 ## Notes and limits
 
-- A panel's image is a 2D texture or a render texture. The stage does not play video files, and does not scale or crop the image.
+- A panel's image is a 2D texture or a render texture. The stage does not play video files. The main texture's tiling and offset on the material scale and shift the image for both display and light.
 - In the deferred rendering paths the surface shader of the package is drawn after the deferred lighting, as a forward-only object.
 - Only the light that arrives straight from the panels is computed. Light bounced off the set or the floor is not.
 - The weights are large. The texture data is voxels x tiles x 8 bytes (about 47 MB for the set scene, 37 MB for the arena); the asset files are about twice that on disk.
