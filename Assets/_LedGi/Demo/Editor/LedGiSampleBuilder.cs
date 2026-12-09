@@ -37,7 +37,7 @@ public static class LedGiSampleBuilder
         importer.sRGBTexture = true;
         importer.mipmapEnabled = true;
         importer.npotScale = TextureImporterNPOTScale.None; // keep 16:9
-        importer.wrapMode = TextureWrapMode.Clamp;
+        importer.wrapMode = TextureWrapMode.Repeat;
         importer.textureCompression = TextureImporterCompression.Uncompressed;
         importer.SaveAndReimport();
         var image = AssetDatabase.LoadAssetAtPath<Texture2D>(ImagePath);
@@ -46,6 +46,15 @@ public static class LedGiSampleBuilder
         // --- 2. materials
         Shader surface = Shader.Find("LedGi/Surface");
         Material led = Mat("Led", Shader.Find("LedGi/Led"));
+        led.SetTexture("_BaseMap", null);
+        led.SetTextureScale("_BaseMap", Vector2.one);
+        led.SetTextureOffset("_BaseMap", Vector2.zero);
+        EditorUtility.SetDirty(led);
+        Material tiledLed = Mat("LedMaterialImage", Shader.Find("LedGi/Led"));
+        tiledLed.SetTexture("_BaseMap", image);
+        tiledLed.SetTextureScale("_BaseMap", new Vector2(2f, 1f));
+        tiledLed.SetTextureOffset("_BaseMap", Vector2.zero);
+        EditorUtility.SetDirty(tiledLed);
         Material floorMat = Surface("Floor", surface, new Color(0.6f, 0.6f, 0.62f), 0f, 0.75f);
         Material matte = Surface("Matte", surface, new Color(0.9f, 0.9f, 0.9f), 0f, 0.2f);
         Material glossy = Surface("Glossy", surface, new Color(0.9f, 0.9f, 0.9f), 0f, 0.85f);
@@ -82,14 +91,18 @@ public static class LedGiSampleBuilder
         Primitive("Sphere (Shader Graph)", PrimitiveType.Sphere, new Vector3(3.4f, 0.5f, 0.3f), Vector3.zero, Vector3.one, graphLit);
         Primitive("Capsule (Shader Graph)", PrimitiveType.Capsule, new Vector3(-3.6f, 1f, -0.8f), Vector3.zero, Vector3.one, graphLit);
 
-        // The panels: a wall that shows the image, and a side panel that is left with the test pattern.
+        // The panels: a stage image, the test pattern, and a tiled image from a material.
         GameObject wall = Primitive("LED Wall (image)", PrimitiveType.Quad, new Vector3(0f, 1.9f, 3.2f), Vector3.zero, new Vector3(6f, 3.375f, 1f), led);
         GameObject side = Primitive("LED Side Panel (test pattern)", PrimitiveType.Quad, new Vector3(-4.7f, 1.3f, 1.2f), new Vector3(0f, -62f, 0f), new Vector3(2f, 2f, 1f), led);
+
+        GameObject tiled = Primitive("LED Small Panel (material image, tiling 2 x 1)", PrimitiveType.Quad,
+            new Vector3(0.6f, 0.4f, -2f), new Vector3(60f, 0f, 0f), new Vector3(1.4f, 0.7875f, 1f), tiledLed);
 
         var stageObject = new GameObject("LED Stage");
         LedGiStage stage = ObjectFactory.AddComponent<LedGiStage>(stageObject); // a new stage: compute shader, volume, Panels Follow Renderers
         stage.panels.Add(new LedGiStage.Panel { renderer = wall.GetComponent<MeshRenderer>(), image = image });
         stage.panels.Add(new LedGiStage.Panel { renderer = side.GetComponent<MeshRenderer>(), shadowResolution = 1024 });
+        stage.panels.Add(new LedGiStage.Panel { renderer = tiled.GetComponent<MeshRenderer>(), shadowResolution = 1024 });
         stage.patternMode = 5;
         stage.patternTime = 5.2f;
         stage.intensity = 6f;
