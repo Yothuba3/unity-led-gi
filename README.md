@@ -19,6 +19,7 @@
   <a href="#how-to-use">How to use</a> &nbsp;·&nbsp;
   <a href="#your-own-shaders">Your shaders</a> &nbsp;·&nbsp;
   <a href="#demo-scenes">Demo scenes</a> &nbsp;·&nbsp;
+  <a href="#performance">Performance</a> &nbsp;·&nbsp;
   <a href="#how-it-works">How it works</a> &nbsp;·&nbsp;
   <a href="#notes-and-limits">Limits</a>
 </p>
@@ -77,6 +78,7 @@ https://github.com/user-attachments/assets/1627cd92-002b-4a49-9968-a7233eac6567
 
 Receivers read the volume instead of the image, so the cost on the receiving side does not depend on the video resolution or on the number of tiles.
 
+- Each panel shows a texture or a render texture of its own, so whatever draws into a render texture (a Video Player, a camera) can drive the light. A panel without one shows a built-in test pattern.
 - The point and spot lights of the scene light the fog too, and spot lights draw sharp beams with shadows and gobos.
 - The sample surface shader also receives the regular URP lights, so the LED light can be mixed with point and spot lights.
 
@@ -87,7 +89,7 @@ https://github.com/user-attachments/assets/8f3e53f4-d8b6-4dc5-a49c-b5209fcb17f6
 ## Requirements
 
 - Unity 6000.3.27f2
-- Universal Render Pipeline 17.3.0 (Forward+, linear color space)
+- Universal Render Pipeline 17.3.0, linear color space. Developed with Forward+; Forward, Deferred and Deferred+ were checked against it and give the same picture.
 
 ## Install
 
@@ -103,7 +105,9 @@ Or add this line to the `dependencies` of `Packages/manifest.json`:
 "com.yothuba3.led-gi": "https://github.com/Yothuba3/unity-led-gi.git?path=/Packages/com.yothuba3.led-gi"
 ```
 
-The package holds the components, the shaders and the inspectors. The demo scenes are not part of it; see [Demo scenes](#demo-scenes).
+To stay on one version, add its tag to the end of the URL, for example `#v0.2.0`.
+
+The package holds the components, the shaders, the inspectors and one small sample scene (**Samples** tab of the package in the Package Manager). The larger demo scenes are not part of it; see [Demo scenes](#demo-scenes).
 
 Package Manager downloads the whole repository to get the package: about 250 MB, most of it the baked weights of the demo scenes.
 
@@ -135,11 +139,20 @@ The LED light exists inside the volume only. In **Setup > Volume**, set **Min** 
 An object receives the LED light through its shader.
 
 - Give it a material that uses **LedGi/Surface** (base color, metallic, smoothness; it also receives the regular URP lights), or
-- call the lighting function from a shader of your own (see [Your own shaders](#your-own-shaders)).
+- call the lighting function from a shader of your own, or use the sub graph in a Shader Graph (see [Your own shaders](#your-own-shaders)).
 
 ### 5. Choose the image
 
-**Pattern** selects the image on the panels. The images are test patterns made by the compute shader. There is no input for a video or a texture of your own yet: the panel images are written in `LedGiStage.AppendPattern` (one 1920 x 1080 render texture per panel), which is where such an input would go.
+Each panel has an **Image** field in the **Panels** list. Assign a texture, or a render texture that something else draws into: a Video Player with **Render Mode > Render Texture**, a camera, a blit of your own.
+
+From a script, set it with `stage.SetPanelImage(index, texture)` (or `stage.panels[index].image`). It can change every frame.
+
+- The panel shows the image at its own resolution. The light is worked out from a copy reduced to 1920 x 1080, so the size of the image does not change the cost.
+- The stage only reads the texture. Playing a video file, scaling and cropping are left to whatever fills it.
+- A render texture that does not exist yet leaves the panel black until it does (a Video Player creates its target when it starts). Only 2D textures are read.
+- With a shader other than **LedGi/Led** on the panel, the image still drives the light, but showing it is up to that shader.
+
+A panel without an image shows the test pattern chosen in **Pattern**.
 
 ### 6. Shadows and fog
 
@@ -162,8 +175,8 @@ The weights are saved as an asset next to the scene (`LedGi_<scene name>Weights.
 
 The header shows what the current settings cost: tile count, voxel count, size of the weights and the number of weight reads per update. Warnings appear below it, each with the button that fixes it. Every field has a tooltip.
 
-- **Panels**: one row per panel: its renderer, the shape read from its mesh, whether it casts shadows, the size of its shadow map, whether its light is worked out without weights (**Moving**) and its brightness. Panels are added and removed here.
-- **Pattern**: the image shown on the panels.
+- **Panels**: one box per panel: its renderer, the shape read from its mesh, whether it casts shadows, the size of its shadow map, whether its light is worked out without weights (**Moving**), its brightness and its image. Panels are added and removed here.
+- **Pattern**: the test image of the panels that have no image of their own.
 - **Lighting > Receiver Mode**: how surfaces read the LED light and its shadows: per-panel volumes with the shadow mask, or the merged volume with the shadow ratio (step 6 of [How it works](#how-it-works)). The fog is not affected by this setting.
 - **Shadows**: the shadow maps and the screen-space pass.
 - **Fog**: turn on **Enabled** and it is added to every camera. The fog exists inside the irradiance volume only. The grid size, the regular lights and the spot beams are set here.
@@ -195,7 +208,7 @@ Working out the weights of a panel again touches every voxel and every tile, in 
 - **A rectangle**: for a voxel far from the panel the tiles are merged into fewer, larger patches (2 x 2 tiles at a time, down to a single patch) with their mean color, so that voxel needs a few form factors instead of one per tile. **Setup > Moving Panel Detail** sets how large a patch may look from a voxel. At the default the light differs from the weights' by 1 to 3 % in total.
 - **Any other mesh** (a cut-out, a curved panel): the merged patches are the nodes of a tree, built once from the mesh's points. A node stands for its points only where it looks small from the voxel and all its points face the voxel; elsewhere the finer nodes are used, down to the points themselves. The light is the weights' to within their rounding (about 0.1 %). Moving and rotating the mesh costs nothing; scaling it builds the tree again.
 
-Measured in the editor on an RTX 5070 Ti in the show scene with four moving rectangles (whole frame): 250 fps with the panels standing still, 200 fps moving them with weights, 240 fps moving them marked Moving. A curved panel marked Moving costs slightly more than its weights while it stands still (about 0.02 ms each), so leave the setting off for panels that do not move.
+Measured in the editor on an RTX 5070 Ti in the show scene with four moving rectangles (whole frame, in the Game view; compare the three with each other, the figures per scene are in [Performance](#performance)): 250 fps with the panels standing still, 200 fps moving them with weights, 240 fps moving them marked Moving. A curved panel marked Moving costs slightly more than its weights while it stands still (about 0.02 ms each), so leave the setting off for panels that do not move.
 
 The bake of a stage holds no occlusion; shadows come from the shadow maps at runtime, so the set can move freely.
 
@@ -256,26 +269,51 @@ color.rgb += albedo * led.diffuse + specularColor * led.specular;
 
 The light comes from a whole panel, so there is no single light direction. A ramp that is normally driven by N.L can be driven by the brightness of `led.diffuse` instead.
 
-### 3. What the shader does not need
+### 3. Shader Graph
+
+The package has two sub graphs. In a graph they are under **Create Node > LED Panel GI**.
+
+| Sub graph | Inputs | Outputs |
+|---|---|---|
+| **LED Panel GI Lit** | Normal (tangent space), Base Color, Metallic, Smoothness | **Color**: the LED light with the BRDF of URP Lit |
+| **LED Panel GI Light** | Normal (tangent space), Smoothness | **Diffuse** and **Specular**: the light alone, for a lighting model of your own |
+
+In a **Lit** graph, connect **Color** of LED Panel GI Lit to **Emission** (add it to the emission the graph has already, if any), and give the sub graph the same base color, metallic, smoothness and normal as the master node. With nothing connected to **Normal** the sub graph uses the normal of the mesh.
+
+A Lit graph also receives what URP Lit receives: the ambient light of the scene and its reflection probes. `LedGi/Surface` leaves those out, so the same scene looks brighter with a Lit graph unless the ambient light is black.
+
+The previews in the graph window show no LED light. `LedGiSampleLit.shadergraph` in the sample of the package ([Demo scenes](#demo-scenes)) is a Lit graph set up this way.
+
+For a Custom Function node of your own, the functions are in `Shaders/LedGiShaderGraph.hlsl` (**Type: File**; the inputs and outputs are listed at the top of the file).
+
+### 4. What the shader does not need
 
 - **A pass for the LED shadows.** The stage draws the depth of every enabled `MeshRenderer` itself (and of every `SkinnedMeshRenderer` with **Shadows > Skinned Mesh Casters**), with a shader of its own, for the shadow maps and for the screen-space shadows. Whatever shader an object uses, it casts the LED shadows, and it receives them through the two functions above. The other side of this: alpha clipping and vertex animation of your shader are not seen by the LED shadows, and a transparent mesh casts a full shadow.
 - **Anything for the fog.** It is added to the camera after the scene is drawn.
 
-### 4. Checklist
+### 5. Checklist
 
 - `#pragma target 4.5` in the pass, and URP's `Core.hlsl` included before `LedGiLighting.hlsl`.
-- The call is in the forward pass (`UniversalForward`). The package is written for Forward+; other rendering paths are not tested.
+- The call is in the forward pass. Tag the pass `UniversalForwardOnly` rather than `UniversalForward` if the shader has no G-buffer pass: the deferred renderers draw only such passes after their lighting, and skip the object otherwise. The shaders of the package are tagged this way. A Lit Shader Graph has a G-buffer pass, and its emission carries the LED light there.
 - The object is inside the volume of the stage (step 3 of [How to use](#how-to-use)).
-- There is no Shader Graph node in the package.
 
 `LedGiSurface.shader` in the package is a complete example, with the regular URP lights added on top.
 
 ## Demo scenes
 
-The demo scenes are in the Unity project of this repository, not in the package. Clone the repository and open its root folder with Unity 6000.3.27f2. The package is part of that project (`Packages/com.yothuba3.led-gi`), so changes to it can be tried there.
+### The sample in the package
+
+<img src="Docs/images/sample_basic.jpg" width="640" alt="The Basic Stage sample: an LED wall showing a texture, a side panel and a few objects">
+
+In the Package Manager, select **LED Panel GI**, open the **Samples** tab and import **Basic Stage**. It is a small scene that needs no bake: an LED wall that shows a texture, a side panel with the test pattern, fog, and objects with `LedGi/Surface` and with a Shader Graph material.
+
+### The demo project
+
+The larger demo scenes are in the Unity project of this repository, not in the package. Clone the repository and open its root folder with Unity 6000.3.27f2. The package is part of that project (`Packages/com.yothuba3.led-gi`), so changes to it can be tried there.
 
 | Scene | Contents |
 |---|---|
+| `Assets/_LedGi/Demo/Sample/BasicStage/LedGiBasicStage.unity` | The sample of the package (above), where it is edited |
 | `Assets/_LedGi/Demo/Scenes/LedGi.unity` | Minimal setup: one panel in a small room |
 | `Assets/_LedGi/Demo/Scenes/LedGiSet.unity` | Three panels and a stage set, with shadows and fog. Enter play mode to move the set and some props |
 | `Assets/_LedGi/Demo/Scenes/LedGiArena.unity` | Arena-sized box (70 x 22 x 100 m) with a stage, stands, an audience of about 5,000 and LED bars on the ceiling and along the stands. In play mode some objects and a point light fly around |
@@ -298,6 +336,24 @@ LedGiBuilder.Schedule("build_show", outDir);   // rebuild the show scene and bak
 ```
 
 The result is written to `outDir/job_NAME.txt`.
+
+The sample of the package is kept in `Assets/_LedGi/Demo/Sample/BasicStage`, because Unity does not import a folder whose name ends in `~`. `Tools > LedGi > Build Package Sample (Basic Stage)` builds its scene again and copies the folder to `Samples~/BasicStage` in the package; `Tools > LedGi > Copy Sample To Package` only copies, after an edit by hand.
+
+## Performance
+
+Time of a whole frame in the editor, with the stage (and the LED bars) disabled and enabled. The difference is what the package adds: the update of the volume, the shadow maps, the screen-space pass, the fog and the reads in the surface shader.
+
+| Scene | Panels | Fog | Without | With | Added |
+|---|---|---|---|---|---|
+| Minimal (`LedGi`) | 1, with shadows | off | 0.85 ms | 1.19 ms | 0.3 ms |
+| Set (`LedGiSet`) | 3, with shadows | off | 0.83 ms | 1.74 ms | 0.9 ms |
+| Arena (`LedGiArena`) | 3, with shadows, and LED bars | off | 1.07 ms | 3.26 ms | 2.2 ms |
+| Arena (`LedGiArena`) | 3, with shadows, and LED bars | on | 1.10 ms | 3.67 ms | 2.6 ms |
+| Show (`LedGiShow`) | 13 (6 with shadows, 4 marked Moving), and LED bars | off | 1.30 ms | 5.44 ms | 4.1 ms |
+| Show (`LedGiShow`) | 13 (6 with shadows, 4 marked Moving), and LED bars | on | 1.33 ms | 6.16 ms | 4.8 ms |
+| Show (`LedGiShow`), 3840 x 2160 | 13 (6 with shadows, 4 marked Moving), and LED bars | on | 2.07 ms | 9.03 ms | 7.0 ms |
+
+Measured on an RTX 5070 Ti with Direct3D 12 and Forward+, at 1920 x 1080 unless noted (HDR, no anti-aliasing): the scene camera is rendered to a texture 100 times, waiting for the GPU after every frame, and the mean is taken. The times include the CPU side of the editor, and vary by a few tenths of a millisecond from run to run.
 
 ## How it works
 
@@ -417,7 +473,7 @@ The receiver reads the merged volume once (three reads) and multiplies it by the
 
 The two modes give almost the same picture. The ratio is exact for the diffuse light at the depth normal; the specular term and surfaces with strong normal detail reuse the same ratio, which is where the small differences come from.
 
-Measured in the editor on an RTX 5070 Ti in the arena scene with fog (whole frame, GPU; taken with an earlier version, before the fog moved to a grid):
+Measured in the editor on an RTX 5070 Ti in the arena scene with fog (whole frame, GPU; taken with an earlier version, before the fog moved to a grid, so it compares the two modes only; the current figures are in [Performance](#performance)):
 
 | | Shadow mask | Shadow ratio |
 |---|---|---|
@@ -475,19 +531,22 @@ In the package (`Packages/com.yothuba3.led-gi`):
 | `Runtime/LedGiBars.cs` | LED bars |
 | `Runtime/LedGiFogPass.cs` | The pass that adds the fog and the beams to the camera |
 | `Runtime/LedGiGizmos.cs` | Gizmos in the Scene view |
-| `Shaders/LedGi.compute` | Test pattern, tile averages, volume update and merge, weights and direct light of moving panels, fog grid |
+| `Shaders/LedGi.compute` | Test pattern, panel images, tile averages, volume update and merge, weights and direct light of moving panels, fog grid |
 | `Shaders/LedGiLighting.hlsl` | Shader functions for receivers |
+| `Shaders/LedGiShaderGraph.hlsl`, `LED Panel GI Lit.shadersubgraph`, `LED Panel GI Light.shadersubgraph` | The same functions for Shader Graph |
 | `Shaders/LedGiSurface.shader` | Sample receiver shader |
 | `Shaders/LedGiLed.shader`, `LedGiBar.shader` | The panels and the bars themselves |
 | `Shaders/LedGiFog.shader` | Shadow mask, shadow ratio, fog composite and spot beams |
 | `Editor/LedGiInspectors.cs`, `LedGiBarsInspector.cs` | Inspectors |
 | `Editor/LedGiBaker.cs` | Weight baking |
+| `Samples~/BasicStage/` | The sample scene |
 
 In the demo project (`Assets/_LedGi`):
 
 | File | Role |
 |---|---|
 | `Demo/Scenes/` | The demo scenes |
+| `Demo/Sample/` | The sample of the package (copied to `Samples~` by its builder) |
 | `Demo/Editor/LedGi*Builder.cs` | Scene generation |
 | `Demo/Scripts/` | Play-mode motion for the demo scenes (`LedGiSetMotion`, `LedGiKineticPanels`, `LedGiFlyers`, `LedGiLightMover`, ...) |
 | `Demo/Baked/` | Baked weights and generated meshes |
@@ -495,7 +554,8 @@ In the demo project (`Assets/_LedGi`):
 
 ## Notes and limits
 
-- The image on the panels is a built-in test pattern. There is no input for a video or a texture yet.
+- A panel's image is a 2D texture or a render texture. The stage does not play video files, and does not scale or crop the image.
+- In the deferred rendering paths the surface shader of the package is drawn after the deferred lighting, as a forward-only object.
 - Only the light that arrives straight from the panels is computed. Light bounced off the set or the floor is not.
 - The weights are large. The texture data is voxels x tiles x 8 bytes (about 47 MB for the set scene, 37 MB for the arena); the asset files are about twice that on disk.
 - Up to 16 panels. The shadow mask mode shadows the first 3 that cast shadows; the shadow ratio mode shadows all of them.

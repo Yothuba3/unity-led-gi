@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.2.0] - 2026-12-10
+
+- **Panel images.** Each panel has an **Image**: a texture, or a render texture that something else draws into (a Video Player, a camera). A panel without one shows the test pattern as before. From a script: `LedGiStage.SetPanelImage`.
+- **Shader Graph.** Two sub graphs, **LED Panel GI Lit** and **LED Panel GI Light** (Create Node > LED Panel GI), and the functions behind them in `Shaders/LedGiShaderGraph.hlsl`.
+- **Rendering paths.** The forward passes of `LedGi/Surface`, `LedGi/Led` and `LedGi/Bar` are now tagged `UniversalForwardOnly`. With `UniversalForward` the deferred renderers did not draw them at all. Forward, Forward+, Deferred and Deferred+ give the same picture.
+- **Sample.** **Basic Stage** in the Samples tab of the package: a small scene that needs no bake.
+
 ## [0.1.0] - 2026-12-09
 
 First version as a package.
