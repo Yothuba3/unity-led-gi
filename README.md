@@ -23,7 +23,7 @@
   <a href="#notes-and-limits">Limits</a>
 </p>
 
-https://github.com/user-attachments/assets/cb2c8290-630c-4aaf-9001-383b3bb56b7e
+https://github.com/user-attachments/assets/1627cd92-002b-4a49-9968-a7233eac6567
 
 ## Features
 
@@ -79,6 +79,8 @@ Receivers read the volume instead of the image, so the cost on the receiving sid
 
 - The point and spot lights of the scene light the fog too, and spot lights draw sharp beams with shadows and gobos.
 - The sample surface shader also receives the regular URP lights, so the LED light can be mixed with point and spot lights.
+
+https://github.com/user-attachments/assets/cb2c8290-630c-4aaf-9001-383b3bb56b7e
 
 https://github.com/user-attachments/assets/8f3e53f4-d8b6-4dc5-a49c-b5209fcb17f6
 
