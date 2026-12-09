@@ -11,6 +11,8 @@
 .vs/
 .idea/
 *~
+# The samples of the package are in a folder that Unity does not import (its name ends in ~)
+!Samples~
 /[Pp]rofiler[Cc]aptures/
 /[Mm]emory[Cc]aptures/
 *.user

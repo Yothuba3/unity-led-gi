@@ -51,7 +51,8 @@ Shader "LedGi/Surface"
         Pass
         {
             Name "ForwardLit"
-            Tags { "LightMode" = "UniversalForward" }
+            // UniversalForwardOnly: drawn by the forward renderers, and after the deferred lighting by the deferred ones.
+            Tags { "LightMode" = "UniversalForwardOnly" }
 
             HLSLPROGRAM
             #pragma target 4.5
