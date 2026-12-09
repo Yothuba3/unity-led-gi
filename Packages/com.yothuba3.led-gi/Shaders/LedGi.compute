@@ -307,7 +307,7 @@ void TileMerge(uint3 id : SV_DispatchThreadID)
     }
 }
 
-// Vector form factor of a small light of the given area at offset d, facing n (the bake's formula: LedGiBuilder.Bake)
+// Vector form factor of a small light of the given area at offset d, facing n (the bake's formula: LedGiBaker.Bake)
 float3 DirectFactor(float3 d, float3 n, float area)
 {
     float d2 = max(dot(d, d), 1e-8);
@@ -604,7 +604,7 @@ void VolumeMerge(uint3 id : SV_DispatchThreadID)
 // ---- Froxel fog ----
 // The fog is computed on a coarse grid aligned with the camera (froxels) instead of per screen pixel:
 // the cost depends on the grid size, not on the screen resolution, and the screen only reads the result once.
-// (The earlier per-pixel ray march is kept as a memo in Legacy/LedGiLegacyFog.hlsl.)
+// (The earlier per-pixel ray march is kept as a memo in the demo project of the repository: Assets/_LedGi/Legacy/LedGiLegacyFog.hlsl.)
 // The shadow maps made smaller for the fog. r: mean forward distance seen from each panel, g: mean of its square.
 // With mip levels, one filtered read tells how much of an area of any size is nearer than a given distance
 // (variance shadow maps), so the shadows in the fog are soft and cost one read each.
@@ -1013,7 +1013,7 @@ void ShadowMoments(uint3 id : SV_DispatchThreadID)
 }
 
 // ---- Weights of one panel, for where it is now (LedGiStage.panelsFollowRenderers) ----
-// The same vector form factors as the bake (LedGiBuilder.Bake): 2 x 2 points per tile, mirrored for the voxels behind
+// The same vector form factors as the bake (LedGiBaker.Bake): 2 x 2 points per tile, mirrored for the voxels behind
 // the panel. No occlusion is baked into the stage's weights, so they depend on the positions only.
 RWTexture2D<float4> _WeightsOut;
 int _BakePanel;

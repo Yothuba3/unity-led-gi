@@ -24,7 +24,7 @@ public static partial class LedGiBuilder
         var rootGo = new GameObject("LedGiStage");
         var stage = rootGo.AddComponent<LedGiStage>();
         stage.enabled = false;
-        stage.compute = AssetDatabase.LoadAssetAtPath<ComputeShader>(Root + "/Shaders/LedGi.compute");
+        stage.compute = LedGiPackage.LoadCompute();
         stage.volumeMin = new Vector3(-ArenaHalfWidth, 0f, -ArenaHalfDepth);
         stage.volumeSize = new Vector3(ArenaHalfWidth * 2f, ArenaHeight, ArenaHalfDepth * 2f);
         stage.volumeResolution = new Vector3Int(35, 11, 50); // 2 m cells
@@ -233,7 +233,7 @@ public static partial class LedGiBuilder
         cam.backgroundColor = Color.black;
         cam.allowHDR = true;
 
-        var job = new BakeJob
+        var job = new LedGiBaker.Job
         {
             volumeMin = stage.volumeMin, volumeSize = stage.volumeSize, volumeResolution = stage.volumeResolution,
             tilesX = stage.tilesX, tilesY = stage.tilesY, weightColumns = stage.weightColumns, occlusion = false,

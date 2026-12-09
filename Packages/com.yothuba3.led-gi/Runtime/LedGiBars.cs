@@ -248,6 +248,14 @@ public sealed class LedGiBars : MonoBehaviour
             UpdateNow();
     }
 
+#if UNITY_EDITOR
+    // Add Component, and Reset in the component's menu: the package's compute shader.
+    private void Reset()
+    {
+        compute = LedGiPackage.LoadCompute();
+    }
+#endif
+
     // Keeps every value in its valid range, whichever way it was set (inspector, debug inspector, script, hand-edited scene).
     private void Normalize()
     {
@@ -598,7 +606,7 @@ public sealed class LedGiBars : MonoBehaviour
         rt = null;
     }
 
-    private static void DestroyObject(UnityEngine.Object o)
+    private static new void DestroyObject(UnityEngine.Object o)
     {
         if (o == null)
             return;

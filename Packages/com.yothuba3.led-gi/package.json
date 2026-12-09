@@ -1,0 +1,27 @@
+{
+  "name": "com.yothuba3.led-gi",
+  "version": "0.1.0",
+  "displayName": "LED Panel GI",
+  "description": "A lightweight approximation of the light that LED panels (surfaces that show video) cast on their surroundings, for URP. The image is reduced to tile averages, which update an L1 spherical harmonics volume every frame. Includes per-panel shadow maps, fog with light shafts, moving and curved panels, and LED bars.",
+  "unity": "6000.3",
+  "documentationUrl": "https://github.com/Yothuba3/unity-led-gi#readme",
+  "changelogUrl": "https://github.com/Yothuba3/unity-led-gi/blob/main/Packages/com.yothuba3.led-gi/CHANGELOG.md",
+  "licensesUrl": "https://github.com/Yothuba3/unity-led-gi/blob/main/LICENSE",
+  "license": "MIT",
+  "keywords": [
+    "led",
+    "global illumination",
+    "lighting",
+    "urp",
+    "virtual production",
+    "stage"
+  ],
+  "author": {
+    "name": "Yothuba3",
+    "url": "https://github.com/Yothuba3"
+  },
+  "dependencies": {
+    "com.unity.render-pipelines.universal": "17.3.0",
+    "com.unity.modules.physics": "1.0.0"
+  }
+}
