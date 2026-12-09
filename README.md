@@ -3,8 +3,7 @@
 </h1>
 
 <p align="center">
-  A lightweight approximation of the light that LED panels (surfaces that show video)<br>
-  cast on their surroundings, for Unity URP.
+  A lightweight approximation of the light that LED panels (surfaces that show video) cast on their surroundings, for Unity URP.
 </p>
 
 <p align="center">
