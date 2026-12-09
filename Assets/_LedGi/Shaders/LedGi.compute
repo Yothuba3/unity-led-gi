@@ -17,6 +17,8 @@
 #pragma kernel ShadowMoments
 #pragma kernel FogIntegrate
 #pragma kernel BeamLineTable
+#pragma kernel TileMerge
+#pragma kernel VolumeUpdateDirect
 
 RWTexture2D<float4> _Dst;
 Texture2D<float4> _Src;
@@ -232,8 +234,250 @@ void TileAverage(uint3 id : SV_DispatchThreadID)
     _Dst[id.xy + uint2(_TileOffsetX, 0)] = sum / (float)(_TileBlock * _TileBlock);
 }
 
-[numthreads(4, 4, 4)]
-void VolumeUpdate(uint3 id : SV_DispatchThreadID)
+// ---- Panels lit directly (LedGiStage.Panel.direct) ----
+// A panel that moves has no weights: its light is worked out here every frame from where the panel is. For a voxel far
+// from the panel its tiles are merged into fewer, larger patches (their mean color, one point each), so that voxel
+// needs a few form factors instead of one per tile. A rectangle's patches follow from its corner and edges; for any
+// other mesh they are the nodes of a tree, worked out once from the mesh's points in the mesh's own space (its position
+// and rotation taken off, its scale kept): the voxel is taken there, so moving and turning the mesh costs nothing.
+#define DIRECT_MAX_LEVELS 8
+Texture2D<float4> _TileLevels;            // the tile colors merged 2 x 2 tiles at a time: a block of rows per level
+RWTexture2D<float4> _TileLevelsOut;
+float4 _DirectOrigin[FOG_MAX_PANELS];     // xyz: the corner at UV (0, 0), w: a mesh: the nodes of its tree
+float4x4 _DirectToLocal[FOG_MAX_PANELS];  // a mesh: world to its own space (position and rotation only)
+float4x4 _DirectToWorld[FOG_MAX_PANELS];  // a mesh: turns a direction of its own space to the world
+float4 _DirectAxisX[FOG_MAX_PANELS];      // xyz: the edge along U, w: its length
+float4 _DirectAxisY[FOG_MAX_PANELS];      // xyz: the edge along V, w: its length
+float4 _DirectNormal[FOG_MAX_PANELS];     // xyz: the way the panel faces (0: not flat), w: 1: lit directly, a rectangle. 2: lit directly, a mesh
+float4 _DirectLevels[DIRECT_MAX_LEVELS];  // per level. x, y: patches across and down, z: first row in _TileLevels, w: tiles a patch is wide
+int _DirectLevelCount;
+float _DirectDetail;                      // the largest a patch may look from the voxel (its diagonal / its distance)
+float _DirectMeshDetail;                  // the same for a mesh's nodes (LedGiStage.MeshDetail)
+// Per panel, tile and point: position, area vector (LedGiStage.PanelSamples). World space, but for a mesh lit directly:
+// the mesh's own space.
+StructuredBuffer<float4> _PanelSamples;
+// The tree of a mesh panel, parents before children, in the mesh's own space. Three entries per node:
+//   0: xyz: middle of its points, w: radius around it that holds them
+//   1: xyz: sum of their area vectors (its direction: the way they face on average), w: sum of their areas
+//   2: x: sine of the largest angle between that direction and any of the points' (2: too wide to merge),
+//      y: the node after this one and its children,
+//      z, w: where its color is (w >= 0: _TileLevels, w < 0: tile (z, -w - 1) of the panel, and the node has no children)
+StructuredBuffer<float4> _DirectNodes;
+int _DirectNodeCount;                     // room for the nodes of one panel
+
+[numthreads(8, 8, 1)]
+void TileMerge(uint3 id : SV_DispatchThreadID)
+{
+    uint w, h;
+    _TileLevelsOut.GetDimensions(w, h);
+    if (id.x >= w || id.y >= h)
+        return;
+    int panelTilesX = _TileCountX / max(min(_PanelCount, FOG_MAX_PANELS), 1);
+    int panel = id.x / panelTilesX;
+    int i = id.x % panelTilesX;
+    for (int l = 1; l < _DirectLevelCount; l++)
+    {
+        float4 info = _DirectLevels[l];
+        int j = (int)id.y - (int)info.z;
+        if (j < 0 || j >= (int)info.y)
+            continue;
+        if (i >= (int)info.x)
+            return;
+        int span = (int)info.w;
+        int x1 = min((i + 1) * span, panelTilesX), y1 = min((j + 1) * span, _TileCountY);
+        // A mesh's tiles differ in area (and some are not covered at all): the mean is weighted by it.
+        bool mesh = _DirectNormal[panel].w > 1.5;
+        float4 sum = 0.0;
+        for (int y = j * span; y < y1; y++)
+        {
+            for (int x = i * span; x < x1; x++)
+            {
+                float area = 1.0;
+                if (mesh)
+                {
+                    int first = ((panel * _TileCountY + y) * panelTilesX + x) * 8;
+                    area = length(_PanelSamples[first + 1].xyz) + length(_PanelSamples[first + 3].xyz)
+                         + length(_PanelSamples[first + 5].xyz) + length(_PanelSamples[first + 7].xyz);
+                }
+                sum += float4(_Tiles.Load(int3(panel * panelTilesX + x, y, 0)).rgb * area, area);
+            }
+        }
+        _TileLevelsOut[id.xy] = float4(sum.w > 0.0 ? sum.rgb / sum.w : float3(0.0, 0.0, 0.0), 1.0);
+        return;
+    }
+}
+
+// Vector form factor of a small light of the given area at offset d, facing n (the bake's formula: LedGiBuilder.Bake)
+float3 DirectFactor(float3 d, float3 n, float area)
+{
+    float d2 = max(dot(d, d), 1e-8);
+    float3 w = d * rsqrt(d2);
+    float cosL = dot(n, -w);
+    return cosL > 0.0 ? w * (area * cosL / (3.14159265 * d2 + area)) : float3(0.0, 0.0, 0.0);
+}
+
+void DirectPanel(int panel, int panelTilesX, float3 center, out float4 pr, out float4 pg, out float4 pb)
+{
+    pr = 0.0;
+    pg = 0.0;
+    pb = 0.0;
+    float3 origin = _DirectOrigin[panel].xyz;
+    float3 ax = _DirectAxisX[panel].xyz, ay = _DirectAxisY[panel].xyz;
+    float lx = _DirectAxisX[panel].w, ly = _DirectAxisY[panel].w;
+    float3 n = _DirectNormal[panel].xyz;
+    // Behind the panel: the light of the mirrored position, turned back (as the weights are: see WeightBake)
+    float side = dot(n, center - origin);
+    float3 from = side < 0.0 ? center - 2.0 * side * n : center;
+    float3 rel = from - origin;
+    float3 nearest = saturate(dot(rel, ax) / (lx * lx)) * ax + saturate(dot(rel, ay) / (ly * ly)) * ay;
+    float dist = length(rel - nearest);
+    // the coarsest level whose patches look small enough from here
+    int level = 0;
+    for (int l = _DirectLevelCount - 1; l >= 1; l--)
+    {
+        float span = _DirectLevels[l].w;
+        float2 size = float2(lx * min(span / panelTilesX, 1.0), ly * min(span / _TileCountY, 1.0));
+        if (length(size) <= _DirectDetail * dist)
+        {
+            level = l;
+            break;
+        }
+    }
+    float tileArea = lx * ly / (panelTilesX * _TileCountY);
+    if (level == 0)
+    {
+        // next to the panel: every tile, 2 x 2 points each (as the weights have it)
+        int count = panelTilesX * _TileCountY;
+        for (int t = 0; t < count; t++)
+        {
+            int tileX = t % panelTilesX, tileY = t / panelTilesX;
+            float3 f = 0.0;
+            for (int s = 0; s < 4; s++)
+            {
+                float2 uv = float2((tileX + ((s & 1) + 0.5) * 0.5) / panelTilesX, (tileY + ((s >> 1) + 0.5) * 0.5) / _TileCountY);
+                f += DirectFactor(origin + ax * uv.x + ay * uv.y - from, n, tileArea * 0.25);
+            }
+            if (side < 0.0)
+                f -= 2.0 * dot(f, n) * n;
+            float3 c = _Tiles.Load(int3(panel * panelTilesX + tileX, tileY, 0)).rgb;
+            float4 basis = float4(f * 0.5, length(f) * 0.25);
+            pr += c.r * basis;
+            pg += c.g * basis;
+            pb += c.b * basis;
+        }
+        return;
+    }
+    float4 info = _DirectLevels[level];
+    int span = (int)info.w;
+    for (int j = 0; j < (int)info.y; j++)
+    {
+        for (int i = 0; i < (int)info.x; i++)
+        {
+            float2 lo = float2(i * span, j * span);
+            float2 hi = min(lo + span, float2(panelTilesX, _TileCountY));
+            float2 uv = (lo + hi) * 0.5 / float2(panelTilesX, _TileCountY);
+            float3 f = DirectFactor(origin + ax * uv.x + ay * uv.y - from, n, tileArea * (hi.x - lo.x) * (hi.y - lo.y));
+            if (side < 0.0)
+                f -= 2.0 * dot(f, n) * n;
+            float3 c = _TileLevels.Load(int3(panel * panelTilesX + i, (int)info.z + j, 0)).rgb;
+            float4 basis = float4(f * 0.5, length(f) * 0.25);
+            pr += c.r * basis;
+            pg += c.g * basis;
+            pb += c.b * basis;
+        }
+    }
+}
+
+// A mesh panel: its tree is walked from the top. A node stands for all its points when it looks small from the voxel
+// and its points all face the voxel (or all face away: then none of them lights it); otherwise its children are
+// looked at instead. Below the tiles are their points themselves, as the weights have them.
+void DirectMesh(int panel, int panelTilesX, float3 center, out float4 pr, out float4 pg, out float4 pb)
+{
+    pr = 0.0;
+    pg = 0.0;
+    pb = 0.0;
+    // a flat mesh: behind its plane the light of the mirrored position, turned back (see WeightBake)
+    float3 n = _DirectNormal[panel].xyz;
+    float side = dot(n, center - _DirectOrigin[panel].xyz);
+    float3 from = mul(_DirectToLocal[panel], float4(side < 0.0 ? center - 2.0 * side * n : center, 1.0)).xyz;
+    int count = (int)_DirectOrigin[panel].w;
+    int base = panel * _DirectNodeCount * 3;
+    int firstSample = panel * panelTilesX * _TileCountY * 8;
+    int i = 0;
+    [loop]
+    for (int visited = 0; visited < count && i < count; visited++)
+    {
+        float4 n0 = _DirectNodes[base + i * 3];
+        float4 n2 = _DirectNodes[base + i * 3 + 2];
+        float3 d = n0.xyz - from;
+        float d2 = max(dot(d, d), 1e-8);
+        float dist = sqrt(d2);
+        bool leaf = n2.w < 0.0;
+        bool merged = false;
+        float3 f = 0.0;
+        if (2.0 * n0.w <= _DirectMeshDetail * dist && n2.x <= 1.0)
+        {
+            float4 n1 = _DirectNodes[base + i * 3 + 1];
+            // the widest the angle between a point's facing and the way from it to the voxel can be off the node's
+            float sinB = n0.w / dist;
+            float cosB = sqrt(1.0 - sinB * sinB);
+            float cosA = sqrt(1.0 - n2.x * n2.x);
+            float sinAB = n2.x * cosB + cosA * sinB;
+            float cosAB = cosA * cosB - n2.x * sinB;
+            float3 w = d / dist;
+            float toVoxel = dot(n1.xyz, -w);
+            if (cosAB > 0.0 && abs(toVoxel) > sinAB * length(n1.xyz))
+            {
+                merged = true;
+                if (toVoxel > 0.0)
+                    f = w * (toVoxel / (3.14159265 * d2 + n1.w));
+            }
+        }
+        if (!merged)
+        {
+            if (!leaf)
+            {
+                i++; // its first child
+                continue;
+            }
+            int first = firstSample + ((int)(-n2.w - 1.0) * panelTilesX + (int)n2.z) * 8;
+            for (int s = 0; s < 4; s++)
+            {
+                float3 areaVector = _PanelSamples[first + s * 2 + 1].xyz;
+                float area = length(areaVector);
+                if (area <= 0.0)
+                    continue;
+                float3 ds = _PanelSamples[first + s * 2].xyz - from;
+                float ds2 = max(dot(ds, ds), 1e-8);
+                float3 ws = ds * rsqrt(ds2);
+                float cosL = dot(areaVector, -ws) / area;
+                if (cosL > 0.0)
+                    f += ws * (area * cosL / (3.14159265 * ds2 + area));
+            }
+        }
+        float3 c = leaf ? _Tiles.Load(int3(panel * panelTilesX + (int)n2.z, (int)(-n2.w - 1.0), 0)).rgb
+                        : _TileLevels.Load(int3(panel * panelTilesX + (int)n2.z, (int)n2.w, 0)).rgb;
+        float4 basis = float4(f * 0.5, length(f) * 0.25);
+        pr += c.r * basis;
+        pg += c.g * basis;
+        pb += c.b * basis;
+        i = (int)n2.y;
+    }
+    // back to the world, and behind the plane turned back
+    float3x3 toWorld = (float3x3)_DirectToWorld[panel];
+    pr.xyz = mul(toWorld, pr.xyz);
+    pg.xyz = mul(toWorld, pg.xyz);
+    pb.xyz = mul(toWorld, pb.xyz);
+    if (side < 0.0)
+    {
+        pr.xyz -= 2.0 * dot(pr.xyz, n) * n;
+        pg.xyz -= 2.0 * dot(pg.xyz, n) * n;
+        pb.xyz -= 2.0 * dot(pb.xyz, n) * n;
+    }
+}
+
+// allowDirect: a constant of the kernel. Without it nothing of the panels lit directly is read (LedGiBars' volume).
+void VolumeUpdateBody(uint3 id, bool allowDirect)
 {
     int panelSlots = max(_PanelAtlas, 1);
     if (id.x >= (uint)(_VolSizeX * panelSlots) || id.y >= (uint)_VolSizeY || id.z >= (uint)_VolSizeZ)
@@ -266,7 +510,16 @@ void VolumeUpdate(uint3 id : SV_DispatchThreadID)
         float4 pr = 0.0;
         float4 pg = 0.0;
         float4 pb = 0.0;
-        for (int n = 0; n < loopCount; n++)
+        bool direct = false;
+        if (allowDirect)
+        {
+            direct = _PanelAtlas > 0 && _DirectNormal[panel].w > 0.5;
+            if (direct && _DirectNormal[panel].w > 1.5)
+                DirectMesh(panel, panelTilesX, center, pr, pg, pb);
+            else if (direct)
+                DirectPanel(panel, panelTilesX, center, pr, pg, pb);
+        }
+        for (int n = 0; n < (direct ? 0 : loopCount); n++)
         {
             int tileX = panel * panelTilesX + n % panelTilesX;
             int tileY = n / panelTilesX;
@@ -299,6 +552,18 @@ void VolumeUpdate(uint3 id : SV_DispatchThreadID)
         _ShG[second] = frontG * _LedIntensity;
         _ShB[second] = frontB * _LedIntensity;
     }
+}
+
+[numthreads(4, 4, 4)]
+void VolumeUpdate(uint3 id : SV_DispatchThreadID)
+{
+    VolumeUpdateBody(id, false);
+}
+
+[numthreads(4, 4, 4)]
+void VolumeUpdateDirect(uint3 id : SV_DispatchThreadID)
+{
+    VolumeUpdateBody(id, true);
 }
 
 Texture3D<float4> _AtlasR; // per-panel volumes packed side by side
@@ -754,9 +1019,9 @@ RWTexture2D<float4> _WeightsOut;
 int _BakePanel;
 float4 _BakeOrigin;   // a point of the panel's plane
 float4 _BakeNormal;   // the way a flat panel faces; zero for a curved panel (no plane to mirror at)
-// The points every panel gives light from (LedGiPanelSamples): panel after panel, tile after tile, 4 points a tile, and
-// for each point its position and its area vector (world space; the vector's length is the area the point stands for).
-StructuredBuffer<float4> _PanelSamples;
+// _PanelSamples (declared above): the points every panel gives light from (LedGiPanelSamples): panel after panel, tile
+// after tile, 4 points a tile, and for each point its position and its area vector (world space; the vector's length is
+// the area the point stands for).
 
 [numthreads(8, 8, 1)]
 void WeightBake(uint3 id : SV_DispatchThreadID)

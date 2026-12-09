@@ -292,7 +292,7 @@ public sealed class LedGiStageEditor : Editor
         SerializedProperty list = P("panels");
         bool rebuild = false;
         bool playing = Application.isPlaying;
-        GUILayoutOption index = GUILayout.Width(16f), shape = GUILayout.Width(70f), shadows = GUILayout.Width(52f), map = GUILayout.Width(62f);
+        GUILayoutOption index = GUILayout.Width(16f), shape = GUILayout.Width(70f), shadows = GUILayout.Width(52f), map = GUILayout.Width(62f), moving = GUILayout.Width(46f);
         GUILayoutOption slider = GUILayout.Width(adaptive ? 84f : 118f), button = GUILayout.Width(20f);
 
         using (new EditorGUILayout.HorizontalScope())
@@ -302,6 +302,7 @@ public sealed class LedGiStageEditor : Editor
             GUILayout.Label(Head("Shape", "Read from the renderer's mesh (its UVs 0 to 1 are the image). Rectangle: a quad. Flat Mesh: a flat mesh that is not a plain rectangle; only the part it covers gives light. Curved: a mesh that is not flat (a bent wall, a ring, a dome); it lights from its surface and casts no shadows."), EditorStyles.miniLabel, shape);
             GUILayout.Label(Head("Shadows", "Objects block this panel's light (on surfaces and in the fog). Costs one volume and one shadow map. Off: the panel shares its volumes (two in all) with every other panel without shadows."), EditorStyles.miniLabel, shadows);
             GUILayout.Label(Head("Map Size", "Resolution of this panel's shadow map. Stage: the resolution in Shadows > Shadow Maps. Drawing the maps is the main cost of a panel that casts shadows, so a small panel can use a smaller one."), EditorStyles.miniLabel, map);
+            GUILayout.Label(Head("Moving", "For a panel that moves (needs Setup > Panels Follow Renderers): its light is worked out every frame from where the panel is, instead of from weights that are worked out again whenever it moves. For the voxels far from the panel its tiles are merged into fewer patches (a rectangle: Setup > Moving Panel Detail)."), EditorStyles.miniLabel, moving);
             GUILayout.Label(Head("Brightness", "Brightness of this panel's image (0 to 1)."), EditorStyles.miniLabel, slider);
             if (adaptive)
                 GUILayout.Label(Head("Voxel Detail", "Voxel Layout = Denser Near Panels: how much the voxels shrink near this panel (0: not at all, 1: by the full Density Near Panels). Changing it requires re-baking the weights."), EditorStyles.miniLabel, slider);
@@ -331,6 +332,8 @@ public sealed class LedGiStageEditor : Editor
                         size.intValue = value;
                 }
                 rebuild |= EditorGUI.EndChangeCheck();
+                using (new EditorGUI.DisabledScope(!stage.panelsFollowRenderers))
+                    EditorGUILayout.PropertyField(panel.FindPropertyRelative("direct"), GUIContent.none, moving);
                 EditorGUILayout.PropertyField(panel.FindPropertyRelative("brightness"), GUIContent.none, slider);
                 if (adaptive)
                 {
@@ -355,6 +358,7 @@ public sealed class LedGiStageEditor : Editor
                 added.FindPropertyRelative("renderer").objectReferenceValue = null;
                 added.FindPropertyRelative("brightness").floatValue = 1f;
                 added.FindPropertyRelative("castShadows").boolValue = true;
+                added.FindPropertyRelative("direct").boolValue = false;
                 added.FindPropertyRelative("shadowResolution").intValue = 0;
                 added.FindPropertyRelative("voxelDetail").floatValue = 1f;
                 added.FindPropertyRelative("curved").boolValue = false;
@@ -542,6 +546,8 @@ public sealed class LedGiStageEditor : Editor
                 LedGiInspectorUI.Field(P("weights"));
                 LedGiInspectorUI.Field(P("weightColumns"));
                 LedGiInspectorUI.Field(P("panelsFollowRenderers"), "Panels Follow Renderers");
+                using (new EditorGUI.DisabledScope(!P("panelsFollowRenderers").boolValue))
+                    LedGiInspectorUI.Field(P("movingPanelDetail"), "Moving Panel Detail");
 
                 LedGiInspectorUI.Group("Volume");
                 LedGiInspectorUI.Field(P("volumeMin"), "Min");

@@ -33,6 +33,8 @@ public sealed class LedGiStage : MonoBehaviour
         [HideInInspector, Range(0f, 1f)] public float brightness = 1f;
         [Tooltip("Objects block this panel's light (on surfaces and in the fog). Costs one volume and one shadow map. Off: no shadow map, and the panel shares its volumes (two in all) with every other panel without shadows, so it adds no cost per frame beyond its tiles. Its light is still cut off behind it.")]
         [HideInInspector] public bool castShadows = true;
+        [Tooltip("For a panel that moves (needs Setup > Panels Follow Renderers): its light is worked out every frame from where the panel is, instead of from weights. For the voxels far from the panel its tiles are merged into fewer patches.")]
+        [HideInInspector] public bool direct;
         [Tooltip("Resolution of this panel's shadow map. 0: the stage's Shadows > Resolution. A small panel, or one whose shadows may be soft, can use a smaller map: drawing the maps is the main cost of a panel that casts shadows.")]
         [HideInInspector] public int shadowResolution;
         [Tooltip("Voxel Layout = Denser Near Panels only: how much the voxels shrink near this panel (0: not at all, 1: by the full Density Near Panels). Changing it requires re-baking the weights.")]
@@ -77,6 +79,8 @@ public sealed class LedGiStage : MonoBehaviour
     [Min(1)] public int weightColumns = 16;
     [Tooltip("The panels follow the transforms of their renderers while the scene runs: move, rotate or scale a panel and its light, its shadows and the fog follow. The weights are worked out on the GPU, again for each panel that moved, so the baked Weights texture is not used and panels can be added without baking. A panel that stands still costs nothing extra. With Voxel Layout = Denser Near Panels the voxels stay where they were when the stage was built.")]
     public bool panelsFollowRenderers;
+    [Tooltip("Rectangles marked Moving: how large a merged patch of tiles may look from a voxel (its diagonal / its distance). Smaller: closer to the light of every single tile, and more work. Other meshes always use a fine value: with them it makes no difference to the cost.")]
+    [Range(0.1f, 1f)] public float movingPanelDetail = 0.35f;
 
     [Tooltip("Minimum corner of the irradiance volume (world space).")]
     public Vector3 volumeMin;
@@ -206,6 +210,180 @@ public sealed class LedGiStage : MonoBehaviour
     private Vector3[] samplePositions, sampleAreas;
     private Vector4[] samplePacked;
     private readonly bool[] panelMoved = new bool[MaxPanels];
+    // Panels lit directly (Panel.direct): the tile colors merged level by level, and where those panels are
+    private RenderTexture tileLevels;
+    private int kTileMerge;
+    private int directLevelCount;
+    private readonly Vector4[] directLevels = new Vector4[8];
+    private readonly Vector4[] directOrigin = new Vector4[MaxPanels];
+    private readonly Vector4[] directAxisX = new Vector4[MaxPanels];
+    private readonly Vector4[] directAxisY = new Vector4[MaxPanels];
+    private readonly Vector4[] directNormal = new Vector4[MaxPanels];
+    private readonly bool[] panelDirect = new bool[MaxPanels];
+    private bool anyDirect;
+    private int kVolumeUpdateDirect;
+    // A mesh panel lit directly: the tree of its merged tiles (DirectMesh in the compute shader), in the mesh's own space
+    // (its position and rotation taken off, its scale kept). Worked out once: the panel may then be moved and turned
+    // with nothing to redo. Only a change of its scale works it out again.
+    private GraphicsBuffer nodeBuffer;
+    private int nodeRoom, nodeCount;
+    private Vector4[] nodePacked;
+    private readonly int[] directNodes = new int[MaxPanels];
+    private readonly Vector3[][] directSource = new Vector3[MaxPanels][];
+    // How large a node of a mesh's tree may look from a voxel. Fine enough that the light is the weights' to within
+    // their own rounding (about 0.1 %); the time does not depend on it, as most nodes are held back by their facing.
+    private const float MeshDetail = 0.1f;
+    private readonly Matrix4x4[] directShape = new Matrix4x4[MaxPanels];
+    private readonly Matrix4x4[] directToLocal = new Matrix4x4[MaxPanels];
+    private readonly Matrix4x4[] directToWorld = new Matrix4x4[MaxPanels];
+
+    /// <summary>True when the panel's light is worked out every frame from where the panel is, without weights.</summary>
+    public bool IsDirect(Panel panel)
+    {
+        return panelsFollowRenderers && panel.direct;
+    }
+
+    // What is left of a mesh's transform without its position and its rotation (its scale, and any shear): the tree is
+    // worked out again only when this changes.
+    private static bool SameShape(Matrix4x4 a, Matrix4x4 b)
+    {
+        float limit = 1e-4f * Mathf.Max(a.GetColumn(0).magnitude, 1e-6f);
+        for (int k = 0; k < 16; k++)
+        {
+            if (Mathf.Abs(a[k] - b[k]) > limit)
+                return false;
+        }
+        return true;
+    }
+
+    // The nodes of one mesh panel, parents before children, from its points. Left out: what the mesh does not cover,
+    // and the nodes above the tiles whose points face too far apart to ever stand for them.
+    private void AddNode(int level, int x, int y, Vector3[] positions, Vector3[] areas)
+    {
+        const int perTile = LedGiPanelSamples.PerTile;
+        int span = 1 << level;
+        int x0 = x * span, y0 = y * span;
+        int x1 = Mathf.Min(x0 + span, tilesX), y1 = Mathf.Min(y0 + span, tilesY);
+        Vector3 vector = Vector3.zero, middle = Vector3.zero;
+        float area = 0f;
+        for (int ty = y0; ty < y1; ty++)
+        {
+            for (int k = (ty * tilesX + x0) * perTile, end = (ty * tilesX + x1) * perTile; k < end; k++)
+            {
+                float a = areas[k].magnitude;
+                vector += areas[k];
+                middle += positions[k] * a;
+                area += a;
+            }
+        }
+        if (area <= 0f)
+            return;
+        middle /= area;
+        float length = vector.magnitude;
+        Vector3 facing = length > 1e-6f * area ? vector / length : Vector3.zero;
+        float radius = 0f, cosine = 1f;
+        for (int ty = y0; ty < y1; ty++)
+        {
+            for (int k = (ty * tilesX + x0) * perTile, end = (ty * tilesX + x1) * perTile; k < end; k++)
+            {
+                float a = areas[k].magnitude;
+                if (a <= 0f)
+                    continue;
+                // the point stands for a piece of the mesh about as wide as the square root of its area
+                radius = Mathf.Max(radius, (positions[k] - middle).magnitude + 0.71f * Mathf.Sqrt(a));
+                cosine = Mathf.Min(cosine, Vector3.Dot(areas[k], facing) / a);
+            }
+        }
+        // facing a quarter turn apart or more: never merged
+        float sine = cosine > 1e-3f ? Mathf.Sqrt(Mathf.Max(1f - cosine * cosine, 0f)) : 2f;
+        int at = -1;
+        if (level == 0 || sine <= 1f)
+        {
+            at = nodeCount++;
+            nodePacked[at * 3] = new Vector4(middle.x, middle.y, middle.z, radius);
+            nodePacked[at * 3 + 1] = new Vector4(vector.x, vector.y, vector.z, area);
+        }
+        if (level > 0)
+        {
+            int across = (int)directLevels[level - 1].x, down = (int)directLevels[level - 1].y;
+            for (int k = 0; k < 4; k++)
+            {
+                int cx = x * 2 + (k & 1), cy = y * 2 + (k >> 1);
+                if (cx < across && cy < down)
+                    AddNode(level - 1, cx, cy, positions, areas);
+            }
+        }
+        if (at >= 0)
+            nodePacked[at * 3 + 2] = new Vector4(sine, nodeCount, x, level == 0 ? -(y + 1) : directLevels[level].z + y);
+    }
+
+    // The panels lit directly: which they are, and where they are now. Switched either way, a panel is worked out again
+    // (its weights, or its tree).
+    private void PrepareDirect(CommandBuffer c)
+    {
+        anyDirect = false;
+        for (int i = 0; i < MaxPanels; i++)
+        {
+            bool direct = i < panels.Count && IsDirect(panels[i]) && liveWeights != null;
+            if (direct != panelDirect[i])
+            {
+                panelDirect[i] = direct;
+                panelMoved[i] |= i < panels.Count;
+                directSource[i] = null;
+            }
+            directNormal[i] = Vector4.zero;
+            if (!direct)
+                continue;
+            anyDirect = true;
+            Panel p = panels[i];
+            bool mesh = HasMeshSamples(p);
+            // a curved mesh has no plane to mirror at
+            Vector3 n = p.curved && mesh ? Vector3.zero : p.normal.normalized;
+            directOrigin[i] = p.origin;
+            if (mesh)
+            {
+                Transform t = p.renderer.transform;
+                Matrix4x4 m = p.renderer.localToWorldMatrix;
+                Matrix4x4 toLocal = Matrix4x4.TRS(m.GetColumn(3), t.rotation, Vector3.one).inverse;
+                Matrix4x4 shape = toLocal * m;
+                if (directSource[i] != p.samplePositions || !SameShape(shape, directShape[i]))
+                {
+                    // its points and its tree, in its own space: once, or when the mesh was read again or scaled
+                    directSource[i] = p.samplePositions;
+                    directShape[i] = shape;
+                    int perPanel = tilesX * tilesY * LedGiPanelSamples.PerTile;
+                    LedGiPanelSamples.ToWorld(shape, p.samplePositions, p.sampleAreas, samplePositions, sampleAreas, 0);
+                    for (int k = 0; k < perPanel; k++)
+                    {
+                        samplePacked[k * 2] = samplePositions[k];
+                        samplePacked[k * 2 + 1] = sampleAreas[k];
+                    }
+                    sampleBuffer.SetData(samplePacked, 0, i * perPanel * 2, perPanel * 2);
+                    nodeCount = 0;
+                    AddNode(directLevelCount - 1, 0, 0, samplePositions, sampleAreas);
+                    directNodes[i] = nodeCount;
+                    nodeBuffer.SetData(nodePacked, 0, i * nodeRoom * 3, nodeCount * 3);
+                }
+                directToLocal[i] = toLocal;
+                directToWorld[i] = Matrix4x4.Rotate(t.rotation);
+                directOrigin[i].w = directNodes[i];
+            }
+            directAxisX[i] = new Vector4(p.axisX.x, p.axisX.y, p.axisX.z, p.axisX.magnitude);
+            directAxisY[i] = new Vector4(p.axisY.x, p.axisY.y, p.axisY.z, p.axisY.magnitude);
+            directNormal[i] = new Vector4(n.x, n.y, n.z, mesh ? 2f : 1f);
+        }
+        c.SetComputeVectorArrayParam(compute, "_DirectOrigin", directOrigin);
+        c.SetComputeVectorArrayParam(compute, "_DirectAxisX", directAxisX);
+        c.SetComputeVectorArrayParam(compute, "_DirectAxisY", directAxisY);
+        c.SetComputeVectorArrayParam(compute, "_DirectNormal", directNormal);
+        c.SetComputeVectorArrayParam(compute, "_DirectLevels", directLevels);
+        c.SetComputeIntParam(compute, "_DirectLevelCount", directLevelCount);
+        c.SetComputeIntParam(compute, "_DirectNodeCount", nodeRoom);
+        c.SetComputeMatrixArrayParam(compute, "_DirectToLocal", directToLocal);
+        c.SetComputeMatrixArrayParam(compute, "_DirectToWorld", directToWorld);
+        c.SetComputeFloatParam(compute, "_DirectDetail", movingPanelDetail);
+        c.SetComputeFloatParam(compute, "_DirectMeshDetail", MeshDetail);
+    }
     [System.NonSerialized] private bool gridFrozen;
     private RenderTexture shadowMaps;
     // For the fog: the shadow maps made smaller, as the mean distance and the mean squared distance, with mip levels.
@@ -648,6 +826,7 @@ public sealed class LedGiStage : MonoBehaviour
             debugMode = 7;
 
         weightColumns = Mathf.Max(weightColumns, 1);
+        movingPanelDetail = Mathf.Clamp(LedGiLimits.Finite(movingPanelDetail, 0.35f), 0.1f, 1f);
         volumeMin = LedGiLimits.Finite(volumeMin);
         volumeSize = LedGiLimits.Size(volumeSize);
         volumeResolution = LedGiLimits.Resolution(volumeResolution);
@@ -1138,6 +1317,7 @@ public sealed class LedGiStage : MonoBehaviour
                 c.SetComputeTextureParam(compute, kTileAverage, "_Dst", tiles);
                 c.DispatchCompute(compute, kTileAverage, Groups(tilesX, 8), Groups(tilesY, 8), 1);
             }
+            AppendTileMerge(c);
         }
 
         if (volume)
@@ -1159,6 +1339,14 @@ public sealed class LedGiStage : MonoBehaviour
             c.SetComputeVectorParam(compute, "_UpdateVolMin", volumeMin);
             c.SetComputeVectorParam(compute, "_UpdateVolCell", new Vector4(volumeSize.x / volumeResolution.x, volumeSize.y / volumeResolution.y, volumeSize.z / volumeResolution.z, flatMargin));
             c.SetComputeFloatParam(compute, "_LedIntensity", intensity);
+            PrepareDirect(c);
+            int kUpdate = anyDirect ? kVolumeUpdateDirect : kVolumeUpdate;
+            if (anyDirect)
+            {
+                c.SetComputeTextureParam(compute, kUpdate, "_TileLevels", tileLevels);
+                c.SetComputeBufferParam(compute, kUpdate, "_PanelSamples", sampleBuffer);
+                c.SetComputeBufferParam(compute, kUpdate, "_DirectNodes", nodeBuffer);
+            }
             if (liveWeights != null)
             {
                 // The weights of the panels that moved, for where they are now. The same form factors as the bake
@@ -1169,6 +1357,8 @@ public sealed class LedGiStage : MonoBehaviour
                     if (!panelMoved[i])
                         continue;
                     panelMoved[i] = false;
+                    if (panelDirect[i])
+                        continue; // lit directly: nothing to work out (DirectPanel, DirectMesh in the compute shader)
                     Panel panel = panels[i];
                     // where its points are now
                     int perPanel = tilesX * tilesY * LedGiPanelSamples.PerTile;
@@ -1188,15 +1378,30 @@ public sealed class LedGiStage : MonoBehaviour
                     c.DispatchCompute(compute, kWeightBake, Groups(tilesX * tilesY, 8), Groups(voxels, 8), 1);
                 }
             }
-            c.SetComputeTextureParam(compute, kVolumeUpdate, "_Weights", liveWeights != null ? (Texture)liveWeights : weights);
-            c.SetComputeTextureParam(compute, kVolumeUpdate, "_Tiles", tiles);
-            c.SetComputeTextureParam(compute, kVolumeUpdate, "_ShR", shR);
-            c.SetComputeTextureParam(compute, kVolumeUpdate, "_ShG", shG);
-            c.SetComputeTextureParam(compute, kVolumeUpdate, "_ShB", shB);
-            c.DispatchCompute(compute, kVolumeUpdate, Groups(VoxelResolution.x * PanelSlots, 4), Groups(VoxelResolution.y, 4),
+            c.SetComputeTextureParam(compute, kUpdate, "_Weights", liveWeights != null ? (Texture)liveWeights : weights);
+            c.SetComputeTextureParam(compute, kUpdate, "_Tiles", tiles);
+            c.SetComputeTextureParam(compute, kUpdate, "_ShR", shR);
+            c.SetComputeTextureParam(compute, kUpdate, "_ShG", shG);
+            c.SetComputeTextureParam(compute, kUpdate, "_ShB", shB);
+            c.DispatchCompute(compute, kUpdate, Groups(VoxelResolution.x * PanelSlots, 4), Groups(VoxelResolution.y, 4),
                 Groups(VoxelResolution.z, 4));
             AppendMerge(c);
         }
+    }
+
+    // The panels lit directly read their tiles merged into fewer, larger patches (DirectPanel in the compute shader).
+    private void AppendTileMerge(CommandBuffer c)
+    {
+        PrepareDirect(c);
+        if (!anyDirect || tileLevels == null)
+            return;
+        c.SetComputeIntParam(compute, "_TileCountX", tilesX * panels.Count);
+        c.SetComputeIntParam(compute, "_TileCountY", tilesY);
+        c.SetComputeIntParam(compute, "_PanelCount", panels.Count);
+        c.SetComputeBufferParam(compute, kTileMerge, "_PanelSamples", sampleBuffer);
+        c.SetComputeTextureParam(compute, kTileMerge, "_Tiles", tiles);
+        c.SetComputeTextureParam(compute, kTileMerge, "_TileLevelsOut", tileLevels);
+        c.DispatchCompute(compute, kTileMerge, Groups(tileLevels.width, 8), Groups(tileLevels.height, 8), 1);
     }
 
     // Experiment (receiver mode 8): one merged volume = every panel's volume + the bar volume, if one with the same
@@ -1862,6 +2067,8 @@ public sealed class LedGiStage : MonoBehaviour
         kShadowMoments = compute.FindKernel("ShadowMoments");
         kFogIntegrate = compute.FindKernel("FogIntegrate");
         kBeamLineTable = compute.FindKernel("BeamLineTable");
+        kTileMerge = compute.FindKernel("TileMerge");
+        kVolumeUpdateDirect = compute.FindKernel("VolumeUpdateDirect");
 
         for (int i = 0; i < panels.Count; i++)
         {
@@ -1874,6 +2081,27 @@ public sealed class LedGiStage : MonoBehaviour
             });
         }
         tiles = Make2D(tilesX * panels.Count, tilesY, FilterMode.Point);
+        // The levels of merged tiles: each has patches twice as wide as the one before, down to a single patch.
+        directLevelCount = 1;
+        directLevels[0] = new Vector4(tilesX, tilesY, 0f, 1f);
+        int levelRows = 0;
+        for (int span = 2; directLevelCount < directLevels.Length; span *= 2)
+        {
+            int px = (tilesX + span - 1) / span, py = (tilesY + span - 1) / span;
+            directLevels[directLevelCount++] = new Vector4(px, py, levelRows, span);
+            levelRows += py;
+            if (px == 1 && py == 1)
+                break;
+        }
+        tileLevels = Make2D(tilesX * Mathf.Max(panels.Count, 1), Mathf.Max(levelRows, 1), FilterMode.Point);
+        for (int i = 0; i < MaxPanels; i++)
+            panelDirect[i] = false;
+        nodeRoom = 0;
+        for (int l = 0; l < directLevelCount; l++)
+            nodeRoom += (int)directLevels[l].x * (int)directLevels[l].y;
+        nodePacked = new Vector4[nodeRoom * 3];
+        for (int i = 0; i < MaxPanels; i++)
+            directSource[i] = null;
         AssignSlots();
         shR = Make3D(PanelSlots);
         shG = Make3D(PanelSlots);
@@ -1908,6 +2136,7 @@ public sealed class LedGiStage : MonoBehaviour
                 liveWeights.Create();
                 int perPanel = tilesX * tilesY * LedGiPanelSamples.PerTile;
                 sampleBuffer = new GraphicsBuffer(GraphicsBuffer.Target.Structured, Mathf.Max(panels.Count, 1) * perPanel * 2, 16);
+                nodeBuffer = new GraphicsBuffer(GraphicsBuffer.Target.Structured, Mathf.Max(panels.Count, 1) * nodeRoom * 3, 16);
                 samplePositions = new Vector3[perPanel];
                 sampleAreas = new Vector3[perPanel];
                 samplePacked = new Vector4[perPanel * 2];
@@ -1951,10 +2180,16 @@ public sealed class LedGiStage : MonoBehaviour
         Destroy(ref mergedB);
         Destroy(ref shadowMaps);
         Destroy(ref liveWeights);
+        Destroy(ref tileLevels);
         if (sampleBuffer != null)
         {
             sampleBuffer.Release();
             sampleBuffer = null;
+        }
+        if (nodeBuffer != null)
+        {
+            nodeBuffer.Release();
+            nodeBuffer = null;
         }
         gridFrozen = false;
         // placed again for the next allocation: while frozen the grid ignores a change of the volume or its resolution
