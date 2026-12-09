@@ -24,7 +24,5 @@ crashlytics-build.properties
 # Development tooling that is not part of the project (recording, image and video export, timing)
 /Assets/_LedGi/Dev/
 /Assets/_LedGi/Dev.meta
-/Assets/_LedGi/Editor/Dev/
-/Assets/_LedGi/Editor/Dev.meta
 /Assets/_LedGi/Demo/Scenes/LedGiSetRec.unity
 /Assets/_LedGi/Demo/Scenes/LedGiSetRec.unity.meta

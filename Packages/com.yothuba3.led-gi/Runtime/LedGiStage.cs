@@ -117,7 +117,7 @@ public sealed class LedGiStage : MonoBehaviour
     [Min(0f)] public float normalBias = 0.3f;
     [Tooltip("Read the light volume with a smooth (cubic) filter instead of a linear one. Hides the cell-shaped creases next to LED bars. Costs 8 reads instead of 1 per volume.")]
     public bool smoothVolume = true;
-    [Tooltip("How surfaces evaluate the LED light (the fog is not affected).\n\n7: Per-Panel Volumes + Screen-Space Shadow Mask. Each volume is read and multiplied by that panel's visible fraction from a low-resolution mask (only the first three panels that cast shadows are shadowed).\n8: Merged Volume + Screen-Space Shadow Ratio. One merged volume (LED bars included) is read and multiplied by a low-resolution ratio of shadowed to unshadowed light (every panel that casts shadows is shadowed).\n\nThe other modes this sample used to have are kept as a memo in Legacy/LedGiLegacyModes.hlsl.")]
+    [Tooltip("How surfaces evaluate the LED light (the fog is not affected).\n\n7: Per-Panel Volumes + Shadow Mask. Each volume is read and multiplied by that panel's visible fraction from a low-resolution mask (only the first three panels that cast shadows are shadowed).\n8: Merged Volume + Shadow Ratio. One merged volume (LED bars included) is read and multiplied by a low-resolution ratio of shadowed to unshadowed light (every panel that casts shadows is shadowed).")]
     public int debugMode = 7;
 
     [Tooltip("Always on (kept for old scenes). Whether a panel has its own volume and shadow map is set per panel: see Panel.castShadows.")]
@@ -875,6 +875,21 @@ public sealed class LedGiStage : MonoBehaviour
         Normalize();
     }
 
+#if UNITY_EDITOR
+    // Add Component, and Reset in the component's menu: the package's compute shader, a volume of 12 x 6 x 8 m around
+    // the object and panels that follow their renderers, so that the first panel lights the scene without a bake.
+    private void Reset()
+    {
+        compute = LedGiPackage.LoadCompute();
+        panelsFollowRenderers = true;
+        volumeSize = new Vector3(12f, 6f, 8f);
+        volumeMin = transform.position - new Vector3(volumeSize.x * 0.5f, 0f, volumeSize.z * 0.5f);
+        volumeResolution = new Vector3Int(24, 12, 16);
+        if (isActiveAndEnabled)
+            Rebuild();
+    }
+#endif
+
     /// <summary>
     /// Renders the screen-space shadow mask (Receiver Mode 7) and marches the fog for the camera that is about to render.
     /// Both only need the scene depth, so they run before the camera; the fog is added to the camera color by a render pass.
@@ -1350,7 +1365,7 @@ public sealed class LedGiStage : MonoBehaviour
             if (liveWeights != null)
             {
                 // The weights of the panels that moved, for where they are now. The same form factors as the bake
-                // (LedGiBuilder), without its fill of the voxels inside objects.
+                // (LedGiBaker), without its fill of the voxels inside objects.
                 int voxels = VoxelResolution.x * VoxelResolution.y * VoxelResolution.z;
                 for (int i = 0; i < panels.Count && i < MaxPanels; i++)
                 {

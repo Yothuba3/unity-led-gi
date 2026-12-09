@@ -127,7 +127,7 @@ public static partial class LedGiBuilder
         var rootGo = new GameObject("LedGiStage");
         var stage = rootGo.AddComponent<LedGiStage>();
         stage.enabled = false;
-        stage.compute = AssetDatabase.LoadAssetAtPath<ComputeShader>(Root + "/Shaders/LedGi.compute");
+        stage.compute = LedGiPackage.LoadCompute();
         stage.volumeMin = new Vector3(-ShowHalfWidth, 0f, -ShowHalfDepth);
         stage.volumeSize = new Vector3(ShowHalfWidth * 2f, ShowHeight, ShowHalfDepth * 2f);
         // Cells of 2.5 x 2.2 x 2.5 m and 12 x 7 tiles per panel: with five panels this keeps the weights under 100 MB on disk.
@@ -481,7 +481,7 @@ public static partial class LedGiBuilder
         cam.allowHDR = true;
         cam.GetUniversalAdditionalCameraData().renderPostProcessing = true;
 
-        var job = new BakeJob
+        var job = new LedGiBaker.Job
         {
             volumeMin = stage.volumeMin, volumeSize = stage.volumeSize, volumeResolution = stage.volumeResolution,
             tilesX = stage.tilesX, tilesY = stage.tilesY, weightColumns = stage.weightColumns, occlusion = false,

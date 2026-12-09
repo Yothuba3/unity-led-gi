@@ -1,7 +1,3 @@
-using System.Collections.Generic;
-using System.Diagnostics;
-using System.Globalization;
-using System.Threading.Tasks;
 using UnityEditor;
 using UnityEditor.SceneManagement;
 using UnityEngine;
@@ -38,7 +34,7 @@ public static partial class LedGiBuilder
         var rootGo = new GameObject("LedGiBars");
         var comp = rootGo.AddComponent<LedGiBars>();
         comp.enabled = false;
-        comp.compute = AssetDatabase.LoadAssetAtPath<ComputeShader>(Root + "/Shaders/LedGi.compute");
+        comp.compute = LedGiPackage.LoadCompute();
 
         float w = BarsWidth, h = BarsHeight, len = BarsLength;
         Material floor = BarsMaterial("Bars_Floor", new Color(0.12f, 0.12f, 0.13f), 0f, 0.7f);
@@ -124,7 +120,7 @@ public static partial class LedGiBuilder
         var barsGo = new GameObject("Bars");
         barsGo.transform.SetParent(rootGo.transform);
         var mesh = new Mesh { name = "LedGiBarsMesh" };
-        FillBarsMesh(comp, mesh);
+        LedGiBaker.FillBarsMesh(comp, mesh);
         AssetDatabase.CreateAsset(mesh, Root + "/Demo/Baked/LedGiBarsMesh.asset");
         barsGo.AddComponent<MeshFilter>().sharedMesh = mesh;
         string barMatPath = Root + "/Demo/Materials/Bars_Tube.mat";
@@ -147,7 +143,7 @@ public static partial class LedGiBuilder
         cam.backgroundColor = Color.black;
         cam.allowHDR = true;
 
-        string bakeInfo = BakeBars(comp);
+        string bakeInfo = LedGiBaker.BakeBars(comp, Root + "/Demo/Baked/LedGiBarsWeights.asset");
         comp.enabled = true;
         EditorSceneManager.SaveScene(scene, Root + "/Demo/Scenes/LedGiBars.unity");
         AssetDatabase.SaveAssets();
@@ -243,7 +239,7 @@ public static partial class LedGiBuilder
         if (newMesh)
             mesh = new Mesh();
         mesh.name = sceneName + "BarsMesh";
-        FillBarsMesh(comp, mesh);
+        LedGiBaker.FillBarsMesh(comp, mesh);
         if (newMesh)
             AssetDatabase.CreateAsset(mesh, meshPath);
         else
@@ -251,8 +247,9 @@ public static partial class LedGiBuilder
         go.AddComponent<MeshFilter>().sharedMesh = mesh;
         go.AddComponent<MeshRenderer>().sharedMaterial = AssetDatabase.LoadAssetAtPath<Material>(Root + "/Demo/Materials/Bars_Tube.mat");
 
-        comp.weights = AssetDatabase.LoadAssetAtPath<Texture2D>(Root + "/Demo/Baked/" + sceneName + "BarsWeights.asset");
-        string info = BakeBars(comp);
+        string weightsPath = Root + "/Demo/Baked/" + sceneName + "BarsWeights.asset";
+        comp.weights = AssetDatabase.LoadAssetAtPath<Texture2D>(weightsPath);
+        string info = LedGiBaker.BakeBars(comp, weightsPath);
         comp.enabled = true;
         EditorSceneManager.MarkSceneDirty(go.scene);
         return "bars=" + comp.bars.Count + "\tsegments=" + comp.SegmentCount + "\n" + info;
@@ -284,213 +281,7 @@ public static partial class LedGiBuilder
         if (collider != null)
             Object.DestroyImmediate(collider);
         quad.GetComponent<MeshRenderer>().sharedMaterial = AssetDatabase.LoadAssetAtPath<Material>(Root + "/Demo/Materials/Led.mat");
-        return RebakeBars(comp);
+        return LedGiBaker.RebakeBars(comp);
     }
 
-    /// <summary>Re-bakes the weights and rebuilds the tube mesh for the current bars and segment count.</summary>
-    public static string RebakeBars(LedGiBars comp)
-    {
-        foreach (MeshFilter filter in comp.GetComponentsInChildren<MeshFilter>())
-        {
-            if (filter.sharedMesh != null && filter.sharedMesh.name.EndsWith("BarsMesh"))
-            {
-                FillBarsMesh(comp, filter.sharedMesh);
-                EditorUtility.SetDirty(filter.sharedMesh);
-            }
-        }
-        string info = BakeBars(comp);
-        EditorUtility.SetDirty(comp);
-        comp.Rebuild();
-        return info;
-    }
-
-    // One prism per segment; uv.x carries the segment index.
-    private static void FillBarsMesh(LedGiBars comp, Mesh mesh)
-    {
-        const int sides = 8;
-        var vertices = new List<Vector3>();
-        var uvs = new List<Vector2>();
-        var indices = new List<int>();
-        int segments = comp.segmentsPerBar;
-        for (int b = 0; b < comp.bars.Count; b++)
-        {
-            Vector3 a = comp.bars[b].start;
-            Vector3 d = comp.bars[b].end - a;
-            Vector3 axis = d.normalized;
-            Vector3 u = Vector3.Cross(axis, Mathf.Abs(axis.y) < 0.9f ? Vector3.up : Vector3.right).normalized;
-            Vector3 v = Vector3.Cross(axis, u);
-            for (int s = 0; s < segments; s++)
-            {
-                int baseIndex = vertices.Count;
-                var uv = new Vector2(b * segments + s, 0f);
-                for (int end = 0; end < 2; end++)
-                {
-                    Vector3 c = a + d * ((s + end) / (float)segments);
-                    for (int i = 0; i < sides; i++)
-                    {
-                        float ang = i * Mathf.PI * 2f / sides;
-                        vertices.Add(c + (u * Mathf.Cos(ang) + v * Mathf.Sin(ang)) * comp.barRadius);
-                        uvs.Add(uv);
-                    }
-                }
-                for (int i = 0; i < sides; i++)
-                {
-                    int i0 = baseIndex + i, i1 = baseIndex + (i + 1) % sides;
-                    indices.Add(i0); indices.Add(i0 + sides); indices.Add(i1);
-                    indices.Add(i1); indices.Add(i0 + sides); indices.Add(i1 + sides);
-                }
-                // caps (drawn on every segment; only the two at the bar ends are visible)
-                for (int i = 1; i < sides - 1; i++)
-                {
-                    indices.Add(baseIndex); indices.Add(baseIndex + i); indices.Add(baseIndex + i + 1);
-                    indices.Add(baseIndex + sides); indices.Add(baseIndex + sides + i + 1); indices.Add(baseIndex + sides + i);
-                }
-            }
-        }
-        mesh.Clear();
-        mesh.indexFormat = vertices.Count > 65000 ? UnityEngine.Rendering.IndexFormat.UInt32 : UnityEngine.Rendering.IndexFormat.UInt16;
-        mesh.SetVertices(vertices);
-        mesh.SetUVs(0, uvs);
-        mesh.SetTriangles(indices, 0);
-        mesh.RecalculateBounds();
-    }
-
-    /// <summary>
-    /// Weights for thin diffuse tubes: per sub-length dl the tube shows the area 2 r dl sin(theta) towards a receiver,
-    /// where theta is the angle between the tube and the direction to the receiver. No occlusion.
-    /// Each voxel averages 2x2x2 points (clamped to the inside of the corridor), because bars sit closer to the
-    /// surfaces than one voxel.
-    /// </summary>
-    public static string BakeBars(LedGiBars comp)
-    {
-        var sw = Stopwatch.StartNew();
-        int nx = comp.VoxelResolution.x, ny = comp.VoxelResolution.y, nz = comp.VoxelResolution.z;
-        int voxels = nx * ny * nz;
-        int segments = comp.segmentsPerBar;
-        int barTiles = comp.SegmentCount;
-        int tiles = comp.TileCount;
-        int tileColumns = comp.TileColumns, barColumns = comp.BarColumns;
-        if (barTiles == 0 || tiles > 16384)
-            return "bake_bars\tnothing baked: " + tiles + " tiles (1 to 16384 supported)";
-        comp.weightColumns = Mathf.Max(1, 16384 / tiles);
-        int columns = comp.weightColumns;
-        int rows = (voxels + columns - 1) / columns;
-        Vector3 cell = new Vector3(comp.volumeSize.x / nx, comp.volumeSize.y / ny, comp.volumeSize.z / nz);
-        Vector3 min = comp.volumeMin;
-        // The room surfaces lie surfaceInsetCells inside the volume (half a cell in the corridor scene, see BuildBars).
-        Vector3 insideMin = min + cell * comp.surfaceInsetCells + Vector3.one * 0.02f;
-        Vector3 insideMax = min + comp.volumeSize - cell * comp.surfaceInsetCells - Vector3.one * 0.02f;
-        const int sub = 4; // sub-samples along one segment
-        float radius = comp.barRadius;
-        // Added to a stage whose voxels are denser near the panels: the same voxel positions, so the volumes line up.
-        LedGiVoxelGrid grid = comp.StageGrid();
-
-        // kind 0: unused (padding of the tile layout), 1: bar segment, 2: screen tile (sampleAxis holds its normal)
-        var kind = new byte[tiles];
-        var samplePos = new Vector3[tiles * sub];
-        var sampleAxis = new Vector3[tiles];
-        var sampleArea = new float[tiles];
-        for (int b = 0; b < comp.bars.Count; b++)
-        {
-            Vector3 a = comp.bars[b].start;
-            Vector3 d = comp.bars[b].end - a;
-            for (int s = 0; s < segments; s++)
-            {
-                int index = b * segments + s;
-                int k = index / barColumns * tileColumns + index % barColumns;
-                kind[k] = 1;
-                sampleAxis[k] = d.normalized;
-                sampleArea[k] = 2f * radius * d.magnitude / (segments * sub);
-                for (int i = 0; i < sub; i++)
-                    samplePos[k * sub + i] = a + d * ((s + (i + 0.5f) / sub) / segments);
-            }
-        }
-
-        if (comp.screen)
-        {
-            int tx = comp.screenTilesX, ty = comp.screenTilesY;
-            for (int j = 0; j < ty; j++)
-            {
-                for (int i = 0; i < tx; i++)
-                {
-                    int k = j * tileColumns + barColumns + i;
-                    kind[k] = 2;
-                    sampleAxis[k] = comp.screenNormal.normalized;
-                    sampleArea[k] = comp.screenAxisX.magnitude / (tx * 2) * (comp.screenAxisY.magnitude / (ty * 2));
-                    for (int n = 0; n < sub; n++)
-                        samplePos[k * sub + n] = comp.screenOrigin + comp.screenAxisX * ((i + 0.25f + 0.5f * (n & 1)) / tx)
-                                               + comp.screenAxisY * ((j + 0.25f + 0.5f * (n >> 1)) / ty);
-                }
-            }
-        }
-
-        var data = new Color[tiles * columns * rows];
-        Parallel.For(0, voxels, voxel =>
-        {
-            int x = voxel % nx, y = voxel / nx % ny, z = voxel / (nx * ny);
-            int px = (voxel % columns) * tiles, py = voxel / columns;
-            for (int k = 0; k < tiles; k++)
-            {
-                if (kind[k] == 0)
-                    continue;
-                Vector3 f = Vector3.zero;
-                float magnitude = 0f;
-                for (int j = 0; j < 8; j++)
-                {
-                    float fx = 0.25f + 0.5f * (j & 1), fy = 0.25f + 0.5f * ((j >> 1) & 1), fz = 0.25f + 0.5f * ((j >> 2) & 1);
-                    var p = grid != null
-                        ? new Vector3(Mathf.Lerp(grid.edges[x].x, grid.edges[x + 1].x, fx),
-                                      Mathf.Lerp(grid.edges[y].y, grid.edges[y + 1].y, fy),
-                                      Mathf.Lerp(grid.edges[z].z, grid.edges[z + 1].z, fz))
-                        : new Vector3(min.x + (x + fx) * cell.x, min.y + (y + fy) * cell.y, min.z + (z + fz) * cell.z);
-                    p = Vector3.Max(insideMin, Vector3.Min(insideMax, p));
-                    Vector3 fj = Vector3.zero;
-                    for (int i = 0; i < sub; i++)
-                    {
-                        Vector3 d = samplePos[k * sub + i] - p;
-                        float d2 = d.sqrMagnitude;
-                        Vector3 dir = d / Mathf.Sqrt(d2);
-                        // a tube shows its side (sin), a screen tile its face (cos, front side only)
-                        float facing = kind[k] == 1 ? Vector3.Cross(sampleAxis[k], dir).magnitude
-                                                    : Mathf.Max(-Vector3.Dot(sampleAxis[k], dir), 0f);
-                        fj += dir * (sampleArea[k] * facing / (Mathf.PI * d2 + sampleArea[k]));
-                    }
-                    f += fj;
-                    magnitude += fj.magnitude;
-                }
-                f /= 8f;
-                data[py * (tiles * columns) + px + k] = new Color(f.x, f.y, f.z, magnitude / 8f);
-            }
-        });
-
-        // Overwrite the existing asset in place so that references to it stay valid.
-        string weightsPath = comp.weights != null && AssetDatabase.Contains(comp.weights)
-            ? AssetDatabase.GetAssetPath(comp.weights) : Root + "/Demo/Baked/" + comp.gameObject.scene.name + "BarsWeights.asset";
-        var tex = AssetDatabase.LoadAssetAtPath<Texture2D>(weightsPath);
-        if (tex != null)
-        {
-            if (tex.width != tiles * columns || tex.height != rows || tex.format != TextureFormat.RGBAHalf)
-                tex.Reinitialize(tiles * columns, rows, TextureFormat.RGBAHalf, false);
-            tex.SetPixels(data);
-            tex.Apply(false, false);
-            EditorUtility.SetDirty(tex);
-        }
-        else
-        {
-            tex = new Texture2D(tiles * columns, rows, TextureFormat.RGBAHalf, false, true)
-            {
-                name = System.IO.Path.GetFileNameWithoutExtension(weightsPath), filterMode = FilterMode.Point, wrapMode = TextureWrapMode.Clamp,
-            };
-            tex.SetPixels(data);
-            tex.Apply(false, false);
-            AssetDatabase.CreateAsset(tex, weightsPath);
-        }
-        comp.weights = tex;
-        comp.MarkGridBaked();
-        sw.Stop();
-        return "bake_bars\tvoxels=" + voxels + " (" + nx + "x" + ny + "x" + nz + ")\tsegments=" + barTiles + "\ttiles=" + tiles
-             + "\ttexture=" + tex.width + "x" + tex.height
-             + "\tseconds=" + sw.Elapsed.TotalSeconds.ToString("0.00", CultureInfo.InvariantCulture)
-             + "\tweightsMB=" + ((long)tiles * voxels * 8 / 1048576.0).ToString("0.00", CultureInfo.InvariantCulture);
-    }
 }

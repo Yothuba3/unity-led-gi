@@ -7,7 +7,7 @@
 //  mode 8: reads one merged volume (three reads, whatever the panel count) and multiplies it by a screen-space ratio
 //          of shadowed to unshadowed light, also rendered beforehand at low resolution
 // Diffuse is evaluated along the normal and specular along the reflection (both non-linear). The material BRDF sets the balance.
-// The other receiver modes this sample used to have are kept, unused, in Legacy/LedGiLegacyModes.hlsl.
+// The other receiver modes this sample used to have are kept, unused, in the demo project of the repository (Assets/_LedGi/Legacy/LedGiLegacyModes.hlsl).
 
 #define LEDGI_MODE_OFF 3             // no LED light
 #define LEDGI_MODE_MASK 7            // per-panel volumes x screen-space shadow mask
@@ -488,20 +488,17 @@ LedGiLight LedGiSampleBars(float3 positionWS, float3 N, float3 R, float perceptu
     return o;
 }
 
-// Environment BRDF: same approximation as URP Lit (surface reduction x Fresnel lerp).
-float3 LedGiShade(float3 positionWS, float3 N, float3 V, float3 baseColor, float metallic, float smoothness, int mode)
+// The LED light at a surface point, with its shadows: the panels, read the way the receiver mode says, plus the LED bars.
+// For a shader with a BRDF of its own. N is the normal, R the view direction reflected about it (both world space);
+// pass (int)_LedGiParams.z as the mode. LedGiShade below is this light with the BRDF of URP Lit.
+LedGiLight LedGiSampleLight(float3 positionWS, float3 N, float3 R, float perceptualRoughness, int mode)
 {
-    if (mode == LEDGI_MODE_OFF)
-        return 0.0;
-
-    float perceptualRoughness = 1.0 - smoothness;
-    float alpha = max(perceptualRoughness * perceptualRoughness, 0.002);
-    float3 f0 = lerp(0.04, baseColor, metallic);
-    float3 albedo = baseColor * (1.0 - metallic) * 0.96;
-    float NoV = saturate(dot(N, V));
-    float3 R = reflect(-V, N);
-
     LedGiLight l;
+    l.diffuse = 0.0;
+    l.specular = 0.0;
+    if (mode == LEDGI_MODE_OFF)
+        return l;
+
     if (mode == LEDGI_MODE_RATIO)
         l = LedGiSampleMergedRatio(positionWS, N, R, perceptualRoughness);
     else
@@ -515,6 +512,22 @@ float3 LedGiShade(float3 positionWS, float3 N, float3 V, float3 baseColor, float
         l.diffuse += bars.diffuse;
         l.specular += bars.specular;
     }
+    return l;
+}
+
+// Environment BRDF: same approximation as URP Lit (surface reduction x Fresnel lerp).
+float3 LedGiShade(float3 positionWS, float3 N, float3 V, float3 baseColor, float metallic, float smoothness, int mode)
+{
+    if (mode == LEDGI_MODE_OFF)
+        return 0.0;
+
+    float perceptualRoughness = 1.0 - smoothness;
+    float alpha = max(perceptualRoughness * perceptualRoughness, 0.002);
+    float3 f0 = lerp(0.04, baseColor, metallic);
+    float3 albedo = baseColor * (1.0 - metallic) * 0.96;
+    float NoV = saturate(dot(N, V));
+    float3 R = reflect(-V, N);
+    LedGiLight l = LedGiSampleLight(positionWS, N, R, perceptualRoughness, mode);
 
     float reflectivity = lerp(0.04, 1.0, metallic);
     float grazing = saturate(smoothness + reflectivity);

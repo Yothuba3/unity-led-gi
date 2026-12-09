@@ -1,191 +1,38 @@
-using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Globalization;
 using System.IO;
-using System.Text;
+using System.Threading.Tasks;
 using Unity.Collections;
 using Unity.Jobs;
 using UnityEditor;
-using UnityEditor.SceneManagement;
 using UnityEngine;
-using UnityEngine.Rendering;
 
 /// <summary>
-/// Scene generation and weight baking for the LED panel GI sample.
+/// Weight baking for LedGiStage and LedGiBars. The inspectors call it from their Re-bake Weights buttons; scripts can
+/// call it after building or changing a scene.
 /// </summary>
-public static partial class LedGiBuilder
+public static class LedGiBaker
 {
-    private const string Root = "Assets/_LedGi";
-    private const string ScenePath = Root + "/Demo/Scenes/LedGi.unity";
-
-    /// <summary>Extra jobs registered by optional tooling (job name, output folder) => result text, or null if unknown.</summary>
-    internal static Func<string, string, string> ExtraJobs;
-
     /// <summary>
-    /// Runs a long job on the next editor update (so the caller returns immediately).
-    /// When it finishes, writes the result followed by "# done" to outDir/job_NAME.txt.
-    /// Jobs: build, build_set, build_arena, build_bars, build_show, open_small, open_set, open_arena, open_show.
+    /// Path for a new baked asset of a component: next to its scene and named after it (prefix + scene name + suffix).
+    /// In Assets when the scene has not been saved yet. Never the path of an existing asset.
     /// </summary>
-    public static string Schedule(string job, string outDir)
+    public static string NewAssetPath(GameObject owner, string prefix, string suffix)
     {
-        EditorApplication.delayCall += () =>
-        {
-            string text;
-            // Jobs may render the shadow mask and the fog themselves.
-            LedGiStage.AutoCameraPasses = false;
-            try
-            {
-                if (job == "build") text = Build();
-                else if (job == "build_set") text = BuildSet();
-                else if (job == "build_arena") text = BuildArena();
-                else if (job == "build_bars") text = BuildBars();
-                else if (job == "build_show") text = BuildShow();
-                else if (job == "open_small") text = OpenScene("LedGi");
-                else if (job == "open_set") text = OpenScene("LedGiSet");
-                else if (job == "open_arena") text = OpenScene("LedGiArena");
-                else if (job == "open_show") text = OpenScene("LedGiShow");
-                else text = (ExtraJobs != null ? ExtraJobs(job, outDir) : null) ?? "unknown job";
-            }
-            catch (Exception e)
-            {
-                text = "# exception\n" + e;
-            }
-            finally
-            {
-                LedGiStage.AutoCameraPasses = true;
-            }
-            Directory.CreateDirectory(outDir);
-            File.WriteAllText(Path.Combine(outDir, "job_" + job + ".txt"), text + "\n# done\n");
-        };
-        return "scheduled";
-    }
-
-    [MenuItem("Tools/LedGi/Build Scene And Bake")]
-    private static void BuildMenu()
-    {
-        UnityEngine.Debug.Log(Build());
-    }
-
-    // ---------------------------------------------------------------------
-    //  Scene generation
-    // ---------------------------------------------------------------------
-    public static string Build()
-    {
-        if (EditorSceneManager.GetActiveScene().isDirty)
-            return "active scene has unsaved changes; aborted";
-
-        var scene = EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
-        Directory.CreateDirectory(Root + "/Demo/Materials");
-
-        // One panel, lit through LedGiStage (receiver mode 7: per-panel volume x screen-space shadow mask).
-        var rootGo = new GameObject("LedGi");
-        var vol = rootGo.AddComponent<LedGiStage>();
-        vol.enabled = false;
-        vol.compute = AssetDatabase.LoadAssetAtPath<ComputeShader>(Root + "/Shaders/LedGi.compute");
-        vol.volumeMin = new Vector3(-6f, 0f, -4f);
-        vol.volumeSize = new Vector3(12f, 6f, 8f);
-        vol.volumeResolution = new Vector3Int(24, 12, 16);
-        vol.weightColumns = 16;
-        vol.patternMode = 4;
-        vol.debugMode = 7;
-        vol.lightSize = 4f;
-        Vector3 ledOrigin = new Vector3(-4f, 0.5f, 4f), ledAxisX = new Vector3(8f, 0f, 0f), ledAxisY = new Vector3(0f, 4.5f, 0f);
-
-        // LED panel (emits towards -Z)
-        var led = GameObject.CreatePrimitive(PrimitiveType.Quad);
-        led.name = "LED";
-        led.transform.SetParent(rootGo.transform);
-        led.transform.position = ledOrigin + ledAxisX * 0.5f + ledAxisY * 0.5f;
-        led.transform.localScale = new Vector3(ledAxisX.magnitude, ledAxisY.magnitude, 1f);
-        UnityEngine.Object.DestroyImmediate(led.GetComponent<Collider>());
-        string ledMatPath = Root + "/Demo/Materials/Led.mat";
-        var ledMat = AssetDatabase.LoadAssetAtPath<Material>(ledMatPath);
-        if (ledMat == null)
-        {
-            ledMat = new Material(Shader.Find("LedGi/Led"));
-            AssetDatabase.CreateAsset(ledMat, ledMatPath);
-        }
-        led.GetComponent<MeshRenderer>().sharedMaterial = ledMat;
-        vol.panels.Add(new LedGiStage.Panel
-        {
-            origin = ledOrigin, axisX = ledAxisX, axisY = ledAxisY, normal = Vector3.back, renderer = led.GetComponent<MeshRenderer>(),
-        });
-
-        Material matteGray = MakeMaterial("MatteGray", new Color(0.5f, 0.5f, 0.5f), 0f, 0.2f);
-        Material blackGloss = MakeMaterial("BlackGloss", new Color(0.03f, 0.03f, 0.03f), 0f, 0.75f);
-        Material matteWhite = MakeMaterial("MatteWhite", new Color(0.85f, 0.85f, 0.85f), 0f, 0.2f);
-        Material darkMatte = MakeMaterial("MatteDark", new Color(0.2f, 0.2f, 0.2f), 0f, 0.2f);
-        Material whiteGloss = MakeMaterial("WhiteGloss", new Color(0.8f, 0.8f, 0.8f), 0f, 0.8f);
-        Material metalRough = MakeMaterial("MetalRough", new Color(0.9f, 0.9f, 0.9f), 1f, 0.4f);
-        Material metalSmooth = MakeMaterial("MetalSmooth", new Color(0.9f, 0.9f, 0.9f), 1f, 0.8f);
-        Material gold = MakeMaterial("Gold", new Color(1f, 0.77f, 0.34f), 1f, 0.6f);
-
-        // Floor: matte gray near the LED, glossy black in front
-        MakePrimitive(rootGo, "Floor_Matte", PrimitiveType.Cube, new Vector3(0f, -0.05f, 1.25f), new Vector3(12f, 0.1f, 5.5f), matteGray);
-        MakePrimitive(rootGo, "Floor_BlackGloss", PrimitiveType.Cube, new Vector3(0f, -0.05f, -2.75f), new Vector3(12f, 0.1f, 2.5f), blackGloss);
-
-        // Occluder
-        MakePrimitive(rootGo, "Occluder", PrimitiveType.Cube, new Vector3(-2.3f, 1.2f, 2.6f), new Vector3(1.6f, 2.4f, 0.6f), matteGray);
-
-        // Spheres with different materials
-        Material[] sphereMats = { matteWhite, darkMatte, blackGloss, whiteGloss, metalRough, metalSmooth, gold };
-        for (int i = 0; i < sphereMats.Length; i++)
-        {
-            float x = -3.6f + i * 1.2f;
-            MakePrimitive(rootGo, "Sphere_" + sphereMats[i].name, PrimitiveType.Sphere, new Vector3(x, 0.45f, 0.3f),
-                Vector3.one * 0.9f, sphereMats[i]);
-        }
-
-        // Capsules standing in for characters
-        MakePrimitive(rootGo, "Capsule_Near", PrimitiveType.Capsule, new Vector3(1.6f, 0.9f, 2.4f), new Vector3(0.6f, 0.9f, 0.6f), matteWhite);
-        MakePrimitive(rootGo, "Capsule_Far", PrimitiveType.Capsule, new Vector3(2.8f, 0.9f, -1.6f), new Vector3(0.6f, 0.9f, 0.6f), matteWhite);
-
-        var camGo = new GameObject("Camera");
-        camGo.tag = "MainCamera";
-        var cam = camGo.AddComponent<Camera>();
-        cam.transform.position = new Vector3(0f, 3.6f, -8.6f);
-        cam.transform.LookAt(new Vector3(0f, 1.3f, 1.0f));
-        cam.fieldOfView = 44f;
-        cam.clearFlags = CameraClearFlags.SolidColor;
-        cam.backgroundColor = Color.black;
-        cam.allowHDR = true;
-
-        vol.weights = AssetDatabase.LoadAssetAtPath<Texture2D>(Root + "/Demo/Baked/LedGiWeights.asset");
-        string bakeInfo = Rebake(vol);
-
-        vol.enabled = true;
-        EditorSceneManager.SaveScene(scene, ScenePath);
-        AssetDatabase.SaveAssets();
-        return "built " + ScenePath + "\n" + bakeInfo;
-    }
-
-    private static Material MakeMaterial(string name, Color color, float metallic, float smoothness)
-    {
-        var mat = new Material(Shader.Find("LedGi/Surface")) { name = name };
-        mat.SetColor("_BaseColor", color);
-        mat.SetFloat("_Metallic", metallic);
-        mat.SetFloat("_Smoothness", smoothness);
-        AssetDatabase.CreateAsset(mat, Root + "/Demo/Materials/" + name + ".mat");
-        return mat;
-    }
-
-    private static void MakePrimitive(GameObject parent, string name, PrimitiveType type, Vector3 position,
-                                      Vector3 scale, Material material)
-    {
-        GameObject go = GameObject.CreatePrimitive(type);
-        go.name = name;
-        go.transform.SetParent(parent.transform);
-        go.transform.position = position;
-        go.transform.localScale = scale;
-        go.GetComponent<MeshRenderer>().sharedMaterial = material;
+        UnityEngine.SceneManagement.Scene scene = owner.scene;
+        string scenePath = scene.IsValid() ? scene.path : null;
+        string folder = string.IsNullOrEmpty(scenePath) || !scenePath.StartsWith("Assets/")
+            ? "Assets" : Path.GetDirectoryName(scenePath).Replace('\\', '/');
+        string name = scene.IsValid() && !string.IsNullOrEmpty(scene.name) ? scene.name : owner.name;
+        return AssetDatabase.GenerateUniqueAssetPath(folder + "/" + prefix + name + suffix + ".asset");
     }
 
     // ---------------------------------------------------------------------
     //  Weight baking (vector form factor per voxel x tile, with occlusion)
     // ---------------------------------------------------------------------
     /// <summary>Input and output of a bake. Several panels are allowed (tile indices run across all panels side by side).</summary>
-    private sealed class BakeJob
+    public sealed class Job
     {
         public Vector3 volumeMin;
         public Vector3 volumeSize;
@@ -220,12 +67,13 @@ public static partial class LedGiBuilder
 
     /// <summary>
     /// Re-bakes the weights for the stage's current layout (after moving panels, or changing the resolution or the tile counts).
-    /// Overwrites the assigned weights asset in place, or creates one next to the scene name when none is assigned.
+    /// Overwrites the assigned weights asset in place. When none is assigned, creates one at createPath, or next to the
+    /// scene (LedGi_SCENEWeights.asset) when no path is given.
     /// </summary>
-    public static string Rebake(LedGiStage stage)
+    public static string Rebake(LedGiStage stage, string createPath = null)
     {
         stage.GetPanelSamples(out Vector3[] samplePositions, out Vector3[] sampleAreas);
-        var job = new BakeJob
+        var job = new Job
         {
             volumeMin = stage.volumeMin, volumeSize = stage.volumeSize, volumeResolution = stage.VoxelResolution,
             tilesX = stage.tilesX, tilesY = stage.tilesY, weightColumns = stage.weightColumns, occlusion = false,
@@ -241,7 +89,9 @@ public static partial class LedGiBuilder
             grid = stage.Grid,
         };
         Physics.SyncTransforms();
-        string info = Bake(job, RebakeSuffix(stage.gameObject));
+        if (job.existingWeights == null && string.IsNullOrEmpty(createPath))
+            createPath = NewAssetPath(stage.gameObject, "LedGi_", "Weights");
+        string info = Bake(job, createPath);
         Undo.RecordObject(stage, "Re-bake LED GI Weights");
         stage.weights = job.weights;
         stage.MarkGridBaked();
@@ -251,57 +101,11 @@ public static partial class LedGiBuilder
         return info;
     }
 
-    /// <summary>Re-bakes the weights and the geometric term for the volume's current layout.</summary>
-    public static string Rebake(LedGiVolume volume)
-    {
-        var job = new BakeJob
-        {
-            volumeMin = volume.volumeMin, volumeSize = volume.volumeSize, volumeResolution = volume.volumeResolution,
-            tilesX = volume.tilesX, tilesY = volume.tilesY, weightColumns = volume.weightColumns,
-            ledOrigins = new[] { volume.ledOrigin }, ledAxesX = new[] { volume.ledAxisX },
-            ledAxesY = new[] { volume.ledAxisY }, ledNormals = new[] { volume.ledNormal },
-            existingWeights = volume.weights != null && AssetDatabase.Contains(volume.weights) ? volume.weights : null,
-            existingGeometricF = volume.geometricF != null && AssetDatabase.Contains(volume.geometricF) ? volume.geometricF : null,
-        };
-        Physics.SyncTransforms();
-        string info = Bake(job, RebakeSuffix(volume.gameObject));
-        Undo.RecordObject(volume, "Re-bake LED GI Weights");
-        volume.weights = job.weights;
-        volume.geometricF = job.geometricF;
-        EditorUtility.SetDirty(volume);
-        AssetDatabase.SaveAssets();
-        volume.Rebuild();
-        return info;
-    }
-
-    private static string RebakeSuffix(GameObject go)
-    {
-        string name = go.scene.IsValid() && !string.IsNullOrEmpty(go.scene.name) ? go.scene.name : go.name;
-        return "_" + name;
-    }
-
-    private static string Bake(LedGiVolume target, string suffix)
-    {
-        var job = new BakeJob
-        {
-            volumeMin = target.volumeMin,
-            volumeSize = target.volumeSize,
-            volumeResolution = target.volumeResolution,
-            tilesX = target.tilesX,
-            tilesY = target.tilesY,
-            weightColumns = target.weightColumns,
-            ledOrigins = new[] { target.ledOrigin },
-            ledAxesX = new[] { target.ledAxisX },
-            ledAxesY = new[] { target.ledAxisY },
-            ledNormals = new[] { target.ledNormal },
-        };
-        string info = Bake(job, suffix);
-        target.weights = job.weights;
-        target.geometricF = job.geometricF;
-        return info;
-    }
-
-    private static string Bake(BakeJob vol, string suffix)
+    /// <summary>
+    /// Bakes the weights of a job. They are written into job.existingWeights when it is set, otherwise into a new asset
+    /// at weightsPath. The geometric term (job.writeGeometricF) goes to geometricFPath, or next to the weights.
+    /// </summary>
+    public static string Bake(Job vol, string weightsPath, string geometricFPath = null)
     {
         Stopwatch sw = Stopwatch.StartNew();
         int nx = vol.volumeResolution.x, ny = vol.volumeResolution.y, nz = vol.volumeResolution.z;
@@ -483,15 +287,17 @@ public static partial class LedGiBuilder
         }
         else
         {
+            if (string.IsNullOrEmpty(weightsPath))
+                weightsPath = AssetDatabase.GenerateUniqueAssetPath("Assets/LedGiWeights.asset");
             weightTex = new Texture2D(tiles * columns, weightRows, TextureFormat.RGBAHalf, false, true)
             {
-                name = "LedGi" + suffix + "Weights",
+                name = Path.GetFileNameWithoutExtension(weightsPath),
                 filterMode = FilterMode.Point,
                 wrapMode = TextureWrapMode.Clamp,
             };
             weightTex.SetPixels(weights);
             weightTex.Apply(false, false);
-            AssetDatabase.CreateAsset(weightTex, Root + "/Demo/Baked/LedGi" + suffix + "Weights.asset");
+            AssetDatabase.CreateAsset(weightTex, weightsPath);
         }
 
         Texture3D geoTex = null;
@@ -524,7 +330,9 @@ public static partial class LedGiBuilder
                 geoTex.SetPixels(geo);
                 geoTex.Apply(false, false);
                 // A changed resolution cannot be written into the old asset, so replace the file at the same path.
-                string geoPath = old != null ? AssetDatabase.GetAssetPath(old) : Root + "/Demo/Baked/LedGi" + suffix + "GeoF.asset";
+                string geoPath = old != null ? AssetDatabase.GetAssetPath(old)
+                    : !string.IsNullOrEmpty(geometricFPath) ? geometricFPath
+                    : Path.ChangeExtension(AssetDatabase.GetAssetPath(weightTex), null) + "_GeoF.asset";
                 AssetDatabase.CreateAsset(geoTex, geoPath);
             }
         }
@@ -543,11 +351,221 @@ public static partial class LedGiBuilder
              + "\tvolumeMB=" + (volumeBytes / 1048576.0).ToString("0.00", CultureInfo.InvariantCulture);
     }
 
-    public static string OpenScene(string name)
+    // ---------------------------------------------------------------------
+    //  LED bars
+    // ---------------------------------------------------------------------
+    /// <summary>
+    /// Re-bakes the weights and rebuilds the tube mesh for the current bars and segment count. The tube mesh is every
+    /// mesh under the component whose name ends with "BarsMesh" (see FillBarsMesh).
+    /// </summary>
+    public static string RebakeBars(LedGiBars comp, string createPath = null)
     {
-        if (EditorSceneManager.GetActiveScene().isDirty)
-            return "active scene has unsaved changes; aborted";
-        EditorSceneManager.OpenScene(Root + "/Demo/Scenes/" + name + ".unity", OpenSceneMode.Single);
-        return "opened " + name;
+        foreach (MeshFilter filter in comp.GetComponentsInChildren<MeshFilter>())
+        {
+            if (filter.sharedMesh != null && filter.sharedMesh.name.EndsWith("BarsMesh"))
+            {
+                FillBarsMesh(comp, filter.sharedMesh);
+                EditorUtility.SetDirty(filter.sharedMesh);
+            }
+        }
+        string info = BakeBars(comp, createPath);
+        EditorUtility.SetDirty(comp);
+        comp.Rebuild();
+        return info;
+    }
+
+    /// <summary>
+    /// Fills a mesh with the tubes of the bars, to be drawn with the LedGi/Bar shader: one prism per segment, and uv.x
+    /// carries the segment index.
+    /// </summary>
+    public static void FillBarsMesh(LedGiBars comp, Mesh mesh)
+    {
+        const int sides = 8;
+        var vertices = new List<Vector3>();
+        var uvs = new List<Vector2>();
+        var indices = new List<int>();
+        int segments = comp.segmentsPerBar;
+        for (int b = 0; b < comp.bars.Count; b++)
+        {
+            Vector3 a = comp.bars[b].start;
+            Vector3 d = comp.bars[b].end - a;
+            Vector3 axis = d.normalized;
+            Vector3 u = Vector3.Cross(axis, Mathf.Abs(axis.y) < 0.9f ? Vector3.up : Vector3.right).normalized;
+            Vector3 v = Vector3.Cross(axis, u);
+            for (int s = 0; s < segments; s++)
+            {
+                int baseIndex = vertices.Count;
+                var uv = new Vector2(b * segments + s, 0f);
+                for (int end = 0; end < 2; end++)
+                {
+                    Vector3 c = a + d * ((s + end) / (float)segments);
+                    for (int i = 0; i < sides; i++)
+                    {
+                        float ang = i * Mathf.PI * 2f / sides;
+                        vertices.Add(c + (u * Mathf.Cos(ang) + v * Mathf.Sin(ang)) * comp.barRadius);
+                        uvs.Add(uv);
+                    }
+                }
+                for (int i = 0; i < sides; i++)
+                {
+                    int i0 = baseIndex + i, i1 = baseIndex + (i + 1) % sides;
+                    indices.Add(i0); indices.Add(i0 + sides); indices.Add(i1);
+                    indices.Add(i1); indices.Add(i0 + sides); indices.Add(i1 + sides);
+                }
+                // caps (drawn on every segment; only the two at the bar ends are visible)
+                for (int i = 1; i < sides - 1; i++)
+                {
+                    indices.Add(baseIndex); indices.Add(baseIndex + i); indices.Add(baseIndex + i + 1);
+                    indices.Add(baseIndex + sides); indices.Add(baseIndex + sides + i + 1); indices.Add(baseIndex + sides + i);
+                }
+            }
+        }
+        mesh.Clear();
+        mesh.indexFormat = vertices.Count > 65000 ? UnityEngine.Rendering.IndexFormat.UInt32 : UnityEngine.Rendering.IndexFormat.UInt16;
+        mesh.SetVertices(vertices);
+        mesh.SetUVs(0, uvs);
+        mesh.SetTriangles(indices, 0);
+        mesh.RecalculateBounds();
+    }
+
+    /// <summary>
+    /// Weights for thin diffuse tubes: per sub-length dl the tube shows the area 2 r dl sin(theta) towards a receiver,
+    /// where theta is the angle between the tube and the direction to the receiver. No occlusion.
+    /// Each voxel averages 2x2x2 points (clamped to the inside of the corridor), because bars sit closer to the
+    /// surfaces than one voxel.
+    /// Overwrites the assigned weights asset in place. When none is assigned, writes to createPath (an asset already
+    /// there is reused), or to a new asset next to the scene (SCENEBarsWeights.asset) when no path is given.
+    /// </summary>
+    public static string BakeBars(LedGiBars comp, string createPath = null)
+    {
+        var sw = Stopwatch.StartNew();
+        int nx = comp.VoxelResolution.x, ny = comp.VoxelResolution.y, nz = comp.VoxelResolution.z;
+        int voxels = nx * ny * nz;
+        int segments = comp.segmentsPerBar;
+        int barTiles = comp.SegmentCount;
+        int tiles = comp.TileCount;
+        int tileColumns = comp.TileColumns, barColumns = comp.BarColumns;
+        if (barTiles == 0 || tiles > 16384)
+            return "bake_bars\tnothing baked: " + tiles + " tiles (1 to 16384 supported)";
+        comp.weightColumns = Mathf.Max(1, 16384 / tiles);
+        int columns = comp.weightColumns;
+        int rows = (voxels + columns - 1) / columns;
+        Vector3 cell = new Vector3(comp.volumeSize.x / nx, comp.volumeSize.y / ny, comp.volumeSize.z / nz);
+        Vector3 min = comp.volumeMin;
+        // The room surfaces lie surfaceInsetCells inside the volume (half a cell in the corridor demo scene).
+        Vector3 insideMin = min + cell * comp.surfaceInsetCells + Vector3.one * 0.02f;
+        Vector3 insideMax = min + comp.volumeSize - cell * comp.surfaceInsetCells - Vector3.one * 0.02f;
+        const int sub = 4; // sub-samples along one segment
+        float radius = comp.barRadius;
+        // Added to a stage whose voxels are denser near the panels: the same voxel positions, so the volumes line up.
+        LedGiVoxelGrid grid = comp.StageGrid();
+
+        // kind 0: unused (padding of the tile layout), 1: bar segment, 2: screen tile (sampleAxis holds its normal)
+        var kind = new byte[tiles];
+        var samplePos = new Vector3[tiles * sub];
+        var sampleAxis = new Vector3[tiles];
+        var sampleArea = new float[tiles];
+        for (int b = 0; b < comp.bars.Count; b++)
+        {
+            Vector3 a = comp.bars[b].start;
+            Vector3 d = comp.bars[b].end - a;
+            for (int s = 0; s < segments; s++)
+            {
+                int index = b * segments + s;
+                int k = index / barColumns * tileColumns + index % barColumns;
+                kind[k] = 1;
+                sampleAxis[k] = d.normalized;
+                sampleArea[k] = 2f * radius * d.magnitude / (segments * sub);
+                for (int i = 0; i < sub; i++)
+                    samplePos[k * sub + i] = a + d * ((s + (i + 0.5f) / sub) / segments);
+            }
+        }
+
+        if (comp.screen)
+        {
+            int tx = comp.screenTilesX, ty = comp.screenTilesY;
+            for (int j = 0; j < ty; j++)
+            {
+                for (int i = 0; i < tx; i++)
+                {
+                    int k = j * tileColumns + barColumns + i;
+                    kind[k] = 2;
+                    sampleAxis[k] = comp.screenNormal.normalized;
+                    sampleArea[k] = comp.screenAxisX.magnitude / (tx * 2) * (comp.screenAxisY.magnitude / (ty * 2));
+                    for (int n = 0; n < sub; n++)
+                        samplePos[k * sub + n] = comp.screenOrigin + comp.screenAxisX * ((i + 0.25f + 0.5f * (n & 1)) / tx)
+                                               + comp.screenAxisY * ((j + 0.25f + 0.5f * (n >> 1)) / ty);
+                }
+            }
+        }
+
+        var data = new Color[tiles * columns * rows];
+        Parallel.For(0, voxels, voxel =>
+        {
+            int x = voxel % nx, y = voxel / nx % ny, z = voxel / (nx * ny);
+            int px = (voxel % columns) * tiles, py = voxel / columns;
+            for (int k = 0; k < tiles; k++)
+            {
+                if (kind[k] == 0)
+                    continue;
+                Vector3 f = Vector3.zero;
+                float magnitude = 0f;
+                for (int j = 0; j < 8; j++)
+                {
+                    float fx = 0.25f + 0.5f * (j & 1), fy = 0.25f + 0.5f * ((j >> 1) & 1), fz = 0.25f + 0.5f * ((j >> 2) & 1);
+                    var p = grid != null
+                        ? new Vector3(Mathf.Lerp(grid.edges[x].x, grid.edges[x + 1].x, fx),
+                                      Mathf.Lerp(grid.edges[y].y, grid.edges[y + 1].y, fy),
+                                      Mathf.Lerp(grid.edges[z].z, grid.edges[z + 1].z, fz))
+                        : new Vector3(min.x + (x + fx) * cell.x, min.y + (y + fy) * cell.y, min.z + (z + fz) * cell.z);
+                    p = Vector3.Max(insideMin, Vector3.Min(insideMax, p));
+                    Vector3 fj = Vector3.zero;
+                    for (int i = 0; i < sub; i++)
+                    {
+                        Vector3 d = samplePos[k * sub + i] - p;
+                        float d2 = d.sqrMagnitude;
+                        Vector3 dir = d / Mathf.Sqrt(d2);
+                        // a tube shows its side (sin), a screen tile its face (cos, front side only)
+                        float facing = kind[k] == 1 ? Vector3.Cross(sampleAxis[k], dir).magnitude
+                                                    : Mathf.Max(-Vector3.Dot(sampleAxis[k], dir), 0f);
+                        fj += dir * (sampleArea[k] * facing / (Mathf.PI * d2 + sampleArea[k]));
+                    }
+                    f += fj;
+                    magnitude += fj.magnitude;
+                }
+                f /= 8f;
+                data[py * (tiles * columns) + px + k] = new Color(f.x, f.y, f.z, magnitude / 8f);
+            }
+        });
+
+        // Overwrite the existing asset in place so that references to it stay valid.
+        string weightsPath = comp.weights != null && AssetDatabase.Contains(comp.weights) ? AssetDatabase.GetAssetPath(comp.weights)
+            : !string.IsNullOrEmpty(createPath) ? createPath : NewAssetPath(comp.gameObject, "", "BarsWeights");
+        var tex = AssetDatabase.LoadAssetAtPath<Texture2D>(weightsPath);
+        if (tex != null)
+        {
+            if (tex.width != tiles * columns || tex.height != rows || tex.format != TextureFormat.RGBAHalf)
+                tex.Reinitialize(tiles * columns, rows, TextureFormat.RGBAHalf, false);
+            tex.SetPixels(data);
+            tex.Apply(false, false);
+            EditorUtility.SetDirty(tex);
+        }
+        else
+        {
+            tex = new Texture2D(tiles * columns, rows, TextureFormat.RGBAHalf, false, true)
+            {
+                name = Path.GetFileNameWithoutExtension(weightsPath), filterMode = FilterMode.Point, wrapMode = TextureWrapMode.Clamp,
+            };
+            tex.SetPixels(data);
+            tex.Apply(false, false);
+            AssetDatabase.CreateAsset(tex, weightsPath);
+        }
+        comp.weights = tex;
+        comp.MarkGridBaked();
+        sw.Stop();
+        return "bake_bars\tvoxels=" + voxels + " (" + nx + "x" + ny + "x" + nz + ")\tsegments=" + barTiles + "\ttiles=" + tiles
+             + "\ttexture=" + tex.width + "x" + tex.height
+             + "\tseconds=" + sw.Elapsed.TotalSeconds.ToString("0.00", CultureInfo.InvariantCulture)
+             + "\tweightsMB=" + ((long)tiles * voxels * 8 / 1048576.0).ToString("0.00", CultureInfo.InvariantCulture);
     }
 }

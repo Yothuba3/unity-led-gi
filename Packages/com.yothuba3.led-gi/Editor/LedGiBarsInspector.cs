@@ -55,6 +55,7 @@ public sealed class LedGiBarsEditor : Editor
             stats.Add("<b>Screen</b>  " + bars.screenTilesX + " x " + bars.screenTilesY + " tiles");
         LedGiInspectorUI.Stats(stats.ToArray());
 
+        bool assigned = LedGiInspectorUI.ComputeWarning(P("compute"));
         string problem = LedGiInspectorUI.ValidateWeights(bars.weights, tiles, voxels, bars.weightColumns);
         if (problem != null && LedGiInspectorUI.Warning(problem, LedGiInspectorUI.RebakeLabel, LedGiInspectorUI.RebakeTip, !Application.isPlaying))
             rebake = true;
@@ -143,6 +144,7 @@ public sealed class LedGiBarsEditor : Editor
 
         LedGiInspectorUI.Actions(out bool rebakeButton, out bool rebuild, bars.volumeMin, bars.volumeSize);
         rebake |= rebakeButton;
+        rebuild |= assigned;
 
         if (rebuild && bars.isActiveAndEnabled)
             bars.Rebuild();
