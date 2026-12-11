@@ -1,5 +1,9 @@
 # Changelog
 
+## [Unreleased]
+
+- **Surface Cache GI.** From Unity 6.7 (URP 17.7), `LedGi/Surface` adds the indirect light of Surface Cache GI to the LED light, and has a Meta pass so that Surface Cache GI takes its materials into account. In older Unity versions the shader gives the same picture as before.
+
 ## [0.2.0] - 2026-12-10
 
 - **Panel images.** Each panel has an **Image**: a texture, or a render texture that something else draws into (a Video Player, a camera). A panel without one reads the main texture of its renderer's shared material, and shows the test pattern if there is none. From a script: `LedGiStage.SetPanelImage`.

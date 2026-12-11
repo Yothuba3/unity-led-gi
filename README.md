@@ -90,6 +90,7 @@ https://github.com/user-attachments/assets/8f3e53f4-d8b6-4dc5-a49c-b5209fcb17f6
 
 - Unity 6000.3.27f2
 - Universal Render Pipeline 17.3.0, linear color space. Developed with Forward+; Forward, Deferred and Deferred+ were checked against it and give the same picture.
+- Optional: Unity 6000.7 with URP 17.7 to use it together with [Surface Cache GI](#surface-cache-gi-unity-67).
 
 ## Install
 
@@ -229,6 +230,17 @@ The bake of a stage holds no occlusion; shadows come from the shadow maps at run
 3. Press **Re-bake Weights**. The weights of the bars are always baked.
 
 The tubes you see are a mesh. `LedGiBaker.FillBarsMesh(bars, mesh)` fills one for the bars of a component, to be drawn with a material that uses the **LedGi/Bar** shader. Put it on a child of the component and give it a name that ends with `BarsMesh`, and **Re-bake Weights** keeps it up to date. `LedGiBuilder.BuildBars` in the demo project builds a complete scene this way.
+
+### Surface Cache GI (Unity 6.7)
+
+From Unity 6.7 (URP 17.7) the package works together with Surface Cache GI. The LED light still comes from LED Panel GI; Surface Cache GI adds the bounced light of the other lights (spot lights, the main light). The LED light is not counted twice.
+
+- **LedGi/Surface** reads the light of Surface Cache GI and has a Meta pass, so nothing has to be set up on the material. Surface Cache GI leaves materials without a Meta pass out of its ray tracing.
+- A **Lit** graph with the LED Panel GI Lit sub graph works as it is.
+- In a shader of your own, add a Meta pass and the indirect light the way `LedGi/Surface` does (the `_SCREEN_SPACE_IRRADIANCE` keyword and `SampleScreenSpaceGI`).
+- Do not give the LED panels to Surface Cache GI as emissive surfaces as well: their light would be there twice. `LedGi/Led` has no Meta pass, so this does not happen by itself.
+
+The light of the LED panels is still not bounced. In older Unity versions the shaders compile as before and nothing changes. This was checked with Unity 6000.7.0f1, URP 17.7.0 and Forward+.
 
 ### Builds
 
@@ -564,7 +576,7 @@ In the demo project (`Assets/_LedGi`):
 
 - A panel's image is a 2D texture or a render texture. The stage does not play video files. The main texture's tiling and offset on the material scale and shift the image for both display and light.
 - In the deferred rendering paths the surface shader of the package is drawn after the deferred lighting, as a forward-only object.
-- Only the light that arrives straight from the panels is computed. Light bounced off the set or the floor is not.
+- Only the light that arrives straight from the panels is computed. Light bounced off the set or the floor is not. From Unity 6.7, Surface Cache GI can add the bounced light of the other lights, not of the panels.
 - The weights are large. The texture data is voxels x tiles x 8 bytes (about 47 MB for the set scene, 37 MB for the arena); the asset files are about twice that on disk.
 - Up to 16 panels. The shadow mask mode shadows the first 3 that cast shadows; the shadow ratio mode shadows all of them.
 - A panel blocks the light of the other panels only where both are flat; a curved panel neither blocks nor is blocked this way.
