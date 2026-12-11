@@ -139,7 +139,7 @@ public static partial class LedGiBuilder
         stage.patternMode = 6;   // show reel
         stage.patternTime = 4.05f; // edit mode: the full image at the start of the wipe scene
         stage.intensity = 12f;
-        stage.shadowResolution = 4096;
+        stage.shadowResolution = 2048;
         stage.shadowPullBack = 6f; // the shafts and the shadows of the screens fan out less
         stage.fog = true;
         stage.fogDensity = 0.012f;

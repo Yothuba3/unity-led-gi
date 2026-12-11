@@ -3774,7 +3774,7 @@ MonoBehaviour:
   shadowed: 1
   renderShadowMaps: 1
   skinnedCasters: 0
-  shadowResolution: 4096
+  shadowResolution: 2048
   shadowFov: 150
   shadowPullBack: 6
   lightSize: 3.5

@@ -34,7 +34,7 @@ public static partial class LedGiBuilder
         stage.debugMode = 7;
         stage.patternMode = 4;
         stage.patternTime = 1.5f;
-        stage.shadowResolution = 4096;
+        stage.shadowResolution = 2048;
         stage.fogMaxDistance = 150f;
         stage.fogDensity = 0.01f;
 
