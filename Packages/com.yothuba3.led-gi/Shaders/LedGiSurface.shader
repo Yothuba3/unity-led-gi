@@ -2,6 +2,8 @@ Shader "LedGi/Surface"
 {
     // Receiver surface of the LED panel GI sample. Shaded by the LED light, plus the regular URP lights
     // (main light and additional lights such as point and spot lights, with their shadows).
+    // From Unity 6.7 (URP 17.7) it also works together with Surface Cache GI: the LED light still comes from
+    // LED Panel GI, and Surface Cache GI adds the bounced light of the other lights.
     Properties
     {
         _BaseColor ("Base Color", Color) = (0.5, 0.5, 0.5, 1)
@@ -64,8 +66,15 @@ Shader "LedGi/Surface"
             #pragma multi_compile_fragment _ _SHADOWS_SOFT
             #pragma multi_compile_fragment _ _LIGHT_COOKIES
             #pragma multi_compile _ _CLUSTER_LIGHT_LOOP
+            // Set by URP while Surface Cache GI is on. Only read from Unity 6.7 (see LEDGI_SURFACE_CACHE_GI).
+            #pragma multi_compile_fragment _ _SCREEN_SPACE_IRRADIANCE
             #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Lighting.hlsl"
             #include "LedGiLighting.hlsl"
+
+            // Surface Cache GI is read from Unity 6.7 (URP 17.7) on. Older versions compile the shader as before.
+            #if defined(_SCREEN_SPACE_IRRADIANCE) && UNITY_VERSION >= 60070000
+            #define LEDGI_SURFACE_CACHE_GI 1
+            #endif
 
             // Regular URP lights with the URP Lit BRDF. No URP ambient or reflection probes: the LED light replaces them.
             float3 ShadeUrpLights(Varyings input, float3 N, float3 V)
@@ -110,6 +119,13 @@ Shader "LedGi/Surface"
                 float3 color = LedGiShade(input.positionWS, N, V, _BaseColor.rgb, _Metallic, _Smoothness,
                                           (int)_LedGiParams.z);
                 color += ShadeUrpLights(input, N, V);
+                #if defined(LEDGI_SURFACE_CACHE_GI)
+                // Indirect diffuse light of Surface Cache GI, with the diffuse colour of URP Lit.
+                BRDFData brdf;
+                half alpha = 1.0;
+                InitializeBRDFData(_BaseColor.rgb, _Metallic, 0.0, _Smoothness, alpha, brdf);
+                color += brdf.diffuse * SampleScreenSpaceGI(input.positionCS.xy, GetInvPreExposureMultiplier());
+                #endif
                 color += _BaseColor.rgb * _Ambient;
                 return half4(color, 1.0);
             }
@@ -188,6 +204,40 @@ Shader "LedGi/Surface"
             half4 FragDepthNormals(Varyings input) : SV_Target
             {
                 return half4(normalize(input.normalWS), 0.0);
+            }
+            ENDHLSL
+        }
+
+        Pass
+        {
+            // The colour Surface Cache GI (and the lightmapper) bounces light with, same as URP Lit. Surface Cache GI
+            // leaves materials without this pass out of its ray tracing. No emission: the LED light on this surface
+            // is not given to Surface Cache GI.
+            Name "Meta"
+            Tags { "LightMode" = "Meta" }
+            Cull Off
+
+            HLSLPROGRAM
+            #pragma target 4.5
+            #pragma vertex VertMeta
+            #pragma fragment FragMeta
+            #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Lighting.hlsl"
+            #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/MetaInput.hlsl"
+
+            float4 VertMeta(float4 positionOS : POSITION, float2 uv1 : TEXCOORD1, float2 uv2 : TEXCOORD2) : SV_POSITION
+            {
+                return UnityMetaVertexPosition(positionOS.xyz, uv1, uv2);
+            }
+
+            half4 FragMeta() : SV_Target
+            {
+                BRDFData brdf;
+                half alpha = 1.0;
+                InitializeBRDFData(_BaseColor.rgb, _Metallic, 0.0, _Smoothness, alpha, brdf);
+                MetaInput m = (MetaInput)0;
+                m.Albedo = brdf.diffuse + brdf.specular * brdf.roughness * 0.5;
+                m.Emission = 0.0;
+                return UnityMetaFragment(m);
             }
             ENDHLSL
         }
