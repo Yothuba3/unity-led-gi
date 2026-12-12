@@ -1,3 +1,7 @@
+
+
+
+
 <h1 align="center">
   <img src="Docs/images/header.jpg" alt="LED Panel GI" width="100%">
 </h1>
@@ -24,7 +28,7 @@
   <a href="#notes-and-limits">Limits</a>
 </p>
 
-https://github.com/user-attachments/assets/1627cd92-002b-4a49-9968-a7233eac6567
+https://github.com/user-attachments/assets/f9104ce2-3d67-4f27-b82e-1283c5e1624f
 
 ## Features
 
