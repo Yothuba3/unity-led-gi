@@ -353,7 +353,7 @@ float LedGiDepthWeight(float sampleDistance, float distance)
 }
 
 // Upsamples the low-resolution mask, preferring pixels at a similar distance (silhouettes stay clean).
-float3 LedGiSampleShadowMask(float2 uv, float distance)
+float3 LedGiSampleMask(TEXTURE2D_PARAM(tex, smp), float2 uv, float distance)
 {
     float2 t = uv * _LedGiShadowMaskSize.xy - 0.5;
     float2 f = frac(t);
@@ -364,7 +364,7 @@ float3 LedGiSampleShadowMask(float2 uv, float distance)
     {
         for (int i = 0; i < 2; i++)
         {
-            float4 m = SAMPLE_TEXTURE2D_LOD(_LedGiShadowMask, ledgi_shadow_point_clamp_sampler,
+            float4 m = SAMPLE_TEXTURE2D_LOD(tex, smp,
                                             base + float2(i, j) * _LedGiShadowMaskSize.zw, 0);
             float w = (i == 0 ? 1.0 - f.x : f.x) * (j == 0 ? 1.0 - f.y : f.y);
             w = (w + 0.01) * LedGiDepthWeight(m.a, distance) + 1e-5;
@@ -373,6 +373,11 @@ float3 LedGiSampleShadowMask(float2 uv, float distance)
         }
     }
     return sum / weightSum;
+}
+
+float3 LedGiSampleShadowMask(float2 uv, float distance)
+{
+    return LedGiSampleMask(TEXTURE2D_ARGS(_LedGiShadowMask, ledgi_shadow_point_clamp_sampler), uv, distance);
 }
 
 // Mode 7: reads the volume of each panel and sums them, each multiplied by its visible fraction from the shadow mask.
@@ -504,6 +509,7 @@ float4 _LedGiStagesFront[LEDGI_MAX_STAGES];       // xyz: first voxel of each bl
 float4 _LedGiStagesBehind[LEDGI_MAX_STAGES];
 #define LEDGI_STAGES_PANELS (LEDGI_MAX_STAGES * LEDGI_MAX_PANELS)
 // The flat panels of each stage, LEDGI_MAX_PANELS entries per stage. They hold the same as _LedGiFlatPlanes and so on.
+// _LedGiStagesMargins.y: 1 when the panel casts shadows (then the mask below cuts its light behind it).
 float4 _LedGiStagesPlanes[LEDGI_STAGES_PANELS];
 float4 _LedGiStagesOrigins[LEDGI_STAGES_PANELS];
 float4 _LedGiStagesAxesX[LEDGI_STAGES_PANELS];
@@ -513,6 +519,10 @@ TEXTURE3D(_LedGiStagesShR);
 TEXTURE3D(_LedGiStagesShG);
 TEXTURE3D(_LedGiStagesShB);
 TEXTURE2D(_LedGiStagesWarp);                      // one row per stage: the same as _LedGiWarp
+// rgb: (light with shadows) / (light without) of all the stages but the main one together, a: forward distance (m).
+// As large as _LedGiShadowMask.
+TEXTURE2D(_LedGiStagesMask);
+float4 _LedGiStagesMaskParams;                    // x: 1 while that mask is there (0: none of those stages casts shadows into the view)
 
 // Share of a stage's light at a surface: 1 inside its volume, 0 outside. The point is moved off the surface first, so a
 // wall on the face between two volumes belongs to the one it faces, and the walls just outside the volume are lit too.
@@ -547,7 +557,8 @@ bool LedGiStageBehind(int stage, float3 positionWS, out float3 offset, out float
         {
             float4 plane = _LedGiStagesPlanes[i];
             float d = dot(plane.xyz, positionWS) + plane.w;
-            if (dot(plane.xyz, nearest) + plane.w >= 0.0)
+            bool masked = _LedGiStagesMargins[i].y > 0.5 && _LedGiStagesMaskParams.x > 0.5;
+            if (!masked && dot(plane.xyz, nearest) + plane.w >= 0.0)
                 keep *= 1.0 - saturate(-d * 50.0);
             float depth = _LedGiStagesOrigins[i].w;
             if (abs(d) < depth)
@@ -615,7 +626,23 @@ void LedGiReadBlock(float3 t, float3 size, float3 first, bool cubic, out float4 
     }
 }
 
-// The light of every stage except the main one, without shadows other than the baked ones.
+// What the shared texture holds of one stage at a surface. behind, keep: see LedGiStageBehind.
+void LedGiReadStage(int s, float3 positionWS, float3 N, out float4 shR, out float4 shG, out float4 shB, out bool behind, out float keep)
+{
+    float3 offset;
+    behind = LedGiStageBehind(s, positionWS, offset, keep);
+    float3 boxMin = _LedGiStagesBoxMin[s].xyz;
+    float3 t = (positionWS + offset + N * _LedGiStagesBoxMin[s].w - boxMin) / (_LedGiStagesBoxMax[s].xyz - boxMin);
+    [branch]
+    if (_LedGiStagesSize[s].w > 0.5)
+        t = float3(LedGiStageWarpAxis(s, t.x, 0), LedGiStageWarpAxis(s, t.y, 1), LedGiStageWarpAxis(s, t.z, 2));
+    float3 size = _LedGiStagesSize[s].xyz;
+    float3 first = behind ? _LedGiStagesBehind[s].xyz : _LedGiStagesFront[s].xyz;
+    // behind a panel the cubic filter would reach across the panel's plane
+    LedGiReadBlock(t * size, size, first, _LedGiStagesBoxMax[s].w > 0.5 && !behind, shR, shG, shB);
+}
+
+// The light of every stage except the main one, with its shadows.
 LedGiLight LedGiSampleOtherStages(float3 positionWS, float3 N, float3 R, float perceptualRoughness)
 {
     LedGiLight o;
@@ -630,23 +657,25 @@ LedGiLight LedGiSampleOtherStages(float3 positionWS, float3 N, float3 R, float p
         [branch]
         if (weight > 0.0)
         {
-            float3 offset;
-            float keep;
-            bool behind = LedGiStageBehind(s, positionWS, offset, keep);
-            float3 boxMin = _LedGiStagesBoxMin[s].xyz;
-            float3 t = (positionWS + offset + N * _LedGiStagesBoxMin[s].w - boxMin) / (_LedGiStagesBoxMax[s].xyz - boxMin);
-            [branch]
-            if (_LedGiStagesSize[s].w > 0.5)
-                t = float3(LedGiStageWarpAxis(s, t.x, 0), LedGiStageWarpAxis(s, t.y, 1), LedGiStageWarpAxis(s, t.z, 2));
-            float3 size = _LedGiStagesSize[s].xyz;
-            float3 first = behind ? _LedGiStagesBehind[s].xyz : _LedGiStagesFront[s].xyz;
             float4 shR, shG, shB;
-            // behind a panel the cubic filter would reach across the panel's plane
-            LedGiReadBlock(t * size, size, first, _LedGiStagesBoxMax[s].w > 0.5 && !behind, shR, shG, shB);
+            bool behind;
+            float keep;
+            LedGiReadStage(s, positionWS, N, shR, shG, shB, behind, keep);
             weight *= keep;
             o.diffuse += weight * float3(LedGiEvalL1(shR, N, 1.0), LedGiEvalL1(shG, N, 1.0), LedGiEvalL1(shB, N, 1.0));
             o.specular += weight * float3(LedGiEvalL1(shR, R, sharpen), LedGiEvalL1(shG, R, sharpen), LedGiEvalL1(shB, R, sharpen));
         }
+    }
+    [branch]
+    if (_LedGiStagesMaskParams.x > 0.5)
+    {
+        float4 cs = TransformWorldToHClip(positionWS);
+        float2 suv = cs.xy / cs.w * 0.5 + 0.5;
+        if (_ProjectionParams.x < 0.0)
+            suv.y = 1.0 - suv.y;
+        float3 ratio = LedGiSampleMask(TEXTURE2D_ARGS(_LedGiStagesMask, ledgi_shadow_point_clamp_sampler), suv, cs.w);
+        o.diffuse *= ratio;
+        o.specular *= ratio;
     }
     return o;
 }

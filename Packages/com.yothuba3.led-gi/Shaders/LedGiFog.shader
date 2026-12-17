@@ -3,7 +3,7 @@ Shader "Hidden/LedGi/Fog"
     // Screen-space passes of the LED panel GI sample: the shadow mask / shadow ratio and their blur, and the pass that adds
     // the fog. The fog itself is computed on a froxel grid by LedGi.compute; here it is only read once per pixel.
     // Pass order (LedGiStage and LedGiFogPass use these indices): 0 Blur, 1 Mask, 2 Ratio, 3 FroxelComposite,
-    // 4 SpotBeam, 5 BeamRatio, 6 BeamRatioResolve.
+    // 4 SpotBeam, 5 BeamRatio, 6 BeamRatioResolve, 7 StageLight, 8 StageRatio.
     SubShader
     {
         Cull Off ZWrite Off ZTest Always
@@ -80,18 +80,14 @@ Shader "Hidden/LedGi/Fog"
             return float3(LedGiEvalL1(shR, n, 1.0), LedGiEvalL1(shG, n, 1.0), LedGiEvalL1(shB, n, 1.0));
         }
 
-        // Experiment (mode 8). rgb: (diffuse light with shadows) / (diffuse light without shadows), the bars counted as
-        // never shadowed. Receivers multiply the merged volume by it. The normal is rebuilt from the depth.
-        float4 FragRatio(FogVaryings i) : SV_Target
+        // The surface in the middle of a mask pixel. False: nothing there. The normal is rebuilt from the depth.
+        bool MaskSurface(float2 maskUV, out float3 p, out float3 n, out float sceneDistance)
         {
             // Snap to the center of a depth texel: the ray and the distance must belong to the same texel,
             // otherwise the rebuilt positions (and the normal) show stripes on surfaces seen at a shallow angle.
             float2 texel = _LedGiMaskDepthSize.zw;
-            float2 uv = (floor(i.uv * _LedGiMaskDepthSize.xy) + 0.5) * texel;
-            float sceneDistance;
-            float3 p = MaskPosition(uv, sceneDistance);
-            if (sceneDistance > 1e4)
-                return float4(1.0, 1.0, 1.0, LEDGI_FAR_DISTANCE);
+            float2 uv = (floor(maskUV * _LedGiMaskDepthSize.xy) + 0.5) * texel;
+            p = MaskPosition(uv, sceneDistance);
 
             // normal from the depth: on each axis use the neighbor whose distance is closer (keeps edges clean)
             float dxp, dxn, dyp, dyn;
@@ -101,9 +97,20 @@ Shader "Hidden/LedGi/Fog"
             float3 pyn = MaskPosition(uv - float2(0.0, texel.y), dyn);
             float3 ex = abs(dxp - sceneDistance) < abs(dxn - sceneDistance) ? pxp - p : p - pxn;
             float3 ey = abs(dyp - sceneDistance) < abs(dyn - sceneDistance) ? pyp - p : p - pyn;
-            float3 n = normalize(cross(ex, ey) + 1e-9);
+            n = normalize(cross(ex, ey) + 1e-9);
             if (dot(n, p - _LedGiFogCamPos.xyz) > 0.0)
                 n = -n;
+            return sceneDistance <= 1e4;
+        }
+
+        // Experiment (mode 8). rgb: (diffuse light with shadows) / (diffuse light without shadows), the bars counted as
+        // never shadowed. Receivers multiply the merged volume by it.
+        float4 FragRatio(FogVaryings i) : SV_Target
+        {
+            float sceneDistance;
+            float3 p, n;
+            if (!MaskSurface(i.uv, p, n, sceneDistance))
+                return float4(1.0, 1.0, 1.0, LEDGI_FAR_DISTANCE);
 
             float3 uvw = LedGiVolumeUVW(p, n);
             float angle = LedGiNoise(i.positionCS.xy) * 6.2831853;
@@ -151,6 +158,91 @@ Shader "Hidden/LedGi/Fog"
             }
             float3 ratio = saturate((lit + 1e-6) / (total + 1e-6));
             return float4(ratio, sceneDistance);
+        }
+
+        // Several stages: the light of one stage that is not the main one, with and without its shadows. Drawn once for
+        // each such stage, with that stage's volumes and shadow maps in place of the main one's, and added up.
+        // Behind a panel the surfaces read light that is cut there voxel by voxel (LedGiSampleOtherStages). Where the
+        // volume has no voxel behind the panel, some of it is left: what they read beyond the light that should arrive
+        // counts as light without shadows only, so the ratio takes it away.
+        float _LedGiStagesIndex; // which stage (its place in the _LedGiStages arrays)
+        struct StageLight
+        {
+            float4 lit  : SV_Target0;
+            float4 full : SV_Target1;
+        };
+
+        StageLight FragStageLight(FogVaryings i)
+        {
+            StageLight o;
+            o.lit = 0.0;
+            o.full = 0.0;
+            float sceneDistance;
+            float3 p, n;
+            bool hit = MaskSurface(i.uv, p, n, sceneDistance);
+            int stage = (int)(_LedGiStagesIndex + 0.5);
+            float weight = LedGiStageWeight(stage, p, n);
+            [branch]
+            if (hit && weight > 0.0)
+            {
+                float3 uvw = LedGiVolumeUVW(p, n);
+                float angle = LedGiNoise(i.positionCS.xy) * 6.2831853;
+                float3 lit = 0.0;
+                float3 full = 0.0;
+                bool cut = false; // behind a panel that casts shadows
+                int panels = LedGiSlotCount();
+                for (int k = 0; k < panels; k++)
+                {
+                    float front = LedGiPanelFront(k, p);
+                    cut = cut || (front < 1.0 && k < (int)_LedGiPanelClip.y);
+                    [branch]
+                    if (front > 0.0)
+                    {
+                        float3 a = LedGiSlotUVW(p, n, uvw, k);
+                        float3 e = front * MaskLight(SAMPLE_TEXTURE3D_LOD(_LedGiShR, ledgi_linear_clamp_sampler, a, 0),
+                                                     SAMPLE_TEXTURE3D_LOD(_LedGiShG, ledgi_linear_clamp_sampler, a, 0),
+                                                     SAMPLE_TEXTURE3D_LOD(_LedGiShB, ledgi_linear_clamp_sampler, a, 0), n);
+                        full += e;
+                        lit += e * LedGiPanelShadow(k, p, float3(0.0, 0.0, 0.0), angle + k * 2.1);
+                    }
+                }
+                [branch]
+                if (_LedGiAtlasParams.w > 0.5)
+                {
+                    float3 b = (p + n * _LedGiBarParams.y - _LedGiBarVolMin.xyz) * _LedGiBarVolInvSize.xyz;
+                    if (_LedGiBarParams.z > 0.5)
+                        b = LedGiWarp(b);
+                    float3 e = MaskLight(SAMPLE_TEXTURE3D_LOD(_LedGiBarShR, ledgi_linear_clamp_sampler, b, 0),
+                                         SAMPLE_TEXTURE3D_LOD(_LedGiBarShG, ledgi_linear_clamp_sampler, b, 0),
+                                         SAMPLE_TEXTURE3D_LOD(_LedGiBarShB, ledgi_linear_clamp_sampler, b, 0), n);
+                    lit += e;
+                    full += e;
+                }
+                [branch]
+                if (cut)
+                {
+                    float4 shR, shG, shB;
+                    bool behind;
+                    float keep;
+                    LedGiReadStage(stage, p, n, shR, shG, shB, behind, keep);
+                    full = max(full, MaskLight(shR, shG, shB, n));
+                }
+                o.lit = float4(lit * weight, 0.0);
+                o.full = float4(full * weight, 0.0);
+            }
+            return o;
+        }
+
+        TEXTURE2D(_LedGiStagesLit);
+        TEXTURE2D(_LedGiStagesFull);
+
+        float4 FragStageRatio(FogVaryings i) : SV_Target
+        {
+            float2 uv = (floor(i.uv * _LedGiMaskDepthSize.xy) + 0.5) * _LedGiMaskDepthSize.zw;
+            float sceneDistance = SAMPLE_TEXTURE2D_LOD(_LedGiFogDepth, ledgi_fog_point_clamp_sampler, uv, 0).r;
+            float3 lit = SAMPLE_TEXTURE2D_LOD(_LedGiStagesLit, ledgi_fog_point_clamp_sampler, i.uv, 0).rgb;
+            float3 full = SAMPLE_TEXTURE2D_LOD(_LedGiStagesFull, ledgi_fog_point_clamp_sampler, i.uv, 0).rgb;
+            return float4(saturate((lit + 1e-6) / (full + 1e-6)), sceneDistance > 1e4 ? LEDGI_FAR_DISTANCE : sceneDistance);
         }
 
         // Blur that only mixes pixels at a similar distance. a (distance) keeps the center value.
@@ -692,6 +784,16 @@ Shader "Hidden/LedGi/Fog"
             #pragma target 4.5
             #pragma vertex FogVert
             #pragma fragment FragBeamRatioResolve
+            ENDHLSL }
+        Pass { Name "StageLight" Blend One One HLSLPROGRAM
+            #pragma target 4.5
+            #pragma vertex FogVert
+            #pragma fragment FragStageLight
+            ENDHLSL }
+        Pass { Name "StageRatio" HLSLPROGRAM
+            #pragma target 4.5
+            #pragma vertex FogVert
+            #pragma fragment FragStageRatio
             ENDHLSL }
     }
 }

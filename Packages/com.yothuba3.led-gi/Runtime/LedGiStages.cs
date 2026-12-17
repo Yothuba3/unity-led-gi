@@ -154,6 +154,21 @@ internal static class LedGiStages
         return null;
     }
 
+    /// <summary>Puts the bars of the main stage back after another stage's were read.</summary>
+    public static void RestoreBars(CommandBuffer c)
+    {
+        LedGiBars main = null;
+        foreach (LedGiBars b in bars)
+        {
+            if (b != null && b.DrivesGlobals)
+                main = b;
+        }
+        if (main != null)
+            main.WriteGlobals(c);
+        else
+            c.SetGlobalVector("_LedGiBarParams", Vector4.zero);
+    }
+
     /// <summary>False when the bars belong to an active stage other than the main one.</summary>
     public static bool AddToMain(LedGiBars component)
     {
@@ -191,21 +206,13 @@ internal static class LedGiStages
         bool newMain = !ReferenceEquals(oldMain, Main);
         if (newMain && oldMain != null)
             oldMain.StopDrivingGlobals();
-        if (newMain)
+        // the bars may belong to the main stage now, or not any more
+        barScratch.Clear();
+        barScratch.AddRange(bars);
+        foreach (LedGiBars b in barScratch)
         {
-            // the bars of the stages that are not the main one take their light out of the globals first
-            barScratch.Clear();
-            barScratch.AddRange(bars);
-            foreach (LedGiBars b in barScratch)
-            {
-                if (b != null && !AddToMain(b))
-                    b.UpdateNow();
-            }
-            foreach (LedGiBars b in barScratch)
-            {
-                if (b != null && AddToMain(b))
-                    b.UpdateNow();
-            }
+            if (b != null)
+                b.UpdateNow();
         }
         // The caller is in the middle of its own update. The others write their light to its new place.
         stageScratch.Clear();
@@ -436,7 +443,10 @@ internal static class LedGiStages
     private static void Unpublish()
     {
         if (published)
+        {
             Shader.SetGlobalVector(StagesParams, Vector4.zero);
+            Shader.SetGlobalVector("_LedGiStagesMaskParams", Vector4.zero);
+        }
         published = false;
     }
 

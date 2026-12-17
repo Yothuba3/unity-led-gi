@@ -278,12 +278,13 @@ Up to 8 stages can light a scene at once, for example one per room of an exhibit
 
 - **Each stage lights what lies inside its volume.** Make the volume reach the walls, the floor and the ceiling of its room (surfaces up to 5 cm outside are still lit). A wall on the border of two volumes belongs to the side it faces, so light does not pass through it.
 - **Passages**: let the volumes of two rooms overlap where they join, and set **Several Stages > Fade** of both to the length of the overlap, on the faces that cut through the passage. The light then goes over from one room to the other. Leave the fade at 0 where the volume ends at a wall.
-- **The main stage**: shadow maps and fog are drawn for one stage only, the one with the highest **Several Stages > Priority** (with equal priorities the first one in the Hierarchy). The other stages light the scene without them. Turn on **Panels > Bake Static** for their panels, so that their light holds the [baked shadows](#8-bake-the-shadows-of-static-objects-optional) of the static objects; shadows of moving objects show on the main stage only. The priority can be changed from a script, for example to the room the visitor is in. `LedGiStage.MainStage` and `LedGiStage.LitStages` tell which stages are lit.
-- **Receiver Mode**: the other stages are always read as one merged volume each, whatever their mode.
-- **Switching stages off** (the rooms that are far away): turn on **End At Volume When Alone** for every stage. Without it, the last one left lights the other rooms again, because the light of a single stage does not end at its volume.
+- **Shadows** work in every stage, baked ones and shadow maps alike. The shadow maps of a stage other than the main one are drawn only while a camera sees its volume, and only with the objects that reach into it.
+- **The main stage** is the one with the highest **Several Stages > Priority** (with equal priorities the first one in the Hierarchy). Only its fog is drawn. The priority can be changed from a script, for example to the room the visitor is in. `LedGiStage.MainStage` and `LedGiStage.LitStages` tell which stages are lit.
+- **Receiver Mode** and **Shadows > Screen-Space Mask** are taken from the main stage. The light of the others is always read as one merged volume each, times one shadow ratio that all of them share.
+- **Switching stages off** (the rooms that are far away): turn on **Several Stages > Always End At Volume** for every stage. Without it, the last one left lights the other rooms again, because the light of a single stage does not end at its volume.
 - **LED bars** belong to the stage they are a child of, or else to the one with the same volume. The bars of a stage that is not the main one need that stage's Min, Size and Resolution.
 
-The inspector of each stage says which role it has. Measured in the editor on an RTX 5070 Ti with rooms of one panel and 3,600 voxels: updating 1, 2, 4 and 8 stages takes 0.15, 0.28, 0.67 and 1.2 ms (CPU and GPU together). Drawing a view of one room at 1920 x 1080 takes 1.0 ms with one stage and 1.5 ms with 8.
+The inspector of each stage says which role it has. Measured in the editor on an RTX 5070 Ti with rooms of one panel and 3,600 voxels: updating 1, 2, 4 and 8 stages takes 0.15, 0.28, 0.67 and 1.2 ms (CPU and GPU together). Drawing a view of one room at 1920 x 1080 takes 1.0 ms with one stage and 1.5 ms with 8. With a shadow map of 1024 x 1024 per room and 400 small objects in the scene, updating all stages and drawing one view takes 3.4 ms with one stage, 4.9 ms with 8 of which one is in view, and 6.7 ms with all 8 in view.
 
 ### LED bars
 
@@ -644,7 +645,7 @@ In the demo project (`Assets/_LedGi`):
 - In the deferred rendering paths the surface shader of the package is drawn after the deferred lighting, as a forward-only object.
 - Only the light that arrives straight from the panels is computed. Light bounced off the set or the floor is not. From Unity 6.7, Surface Cache GI can add the bounced light of the other lights, not of the panels.
 - The weights are large. The texture data is voxels x tiles x 8 bytes (about 47 MB for the set scene, 37 MB for the arena); the asset files are about twice that on disk.
-- Up to 16 panels per stage, and up to 8 stages at once. Only the main stage has shadow maps and fog (see [Several stages](#several-stages-one-per-room)). The shadow mask mode shadows the first 3 that cast shadows; the shadow ratio mode shadows all of them.
+- Up to 16 panels per stage, and up to 8 stages at once. Only the main stage has fog (see [Several stages](#several-stages-one-per-room)). The shadow mask mode shadows the first 3 that cast shadows; the shadow ratio mode shadows all of them.
 - A panel blocks the light of the other panels only where both are flat; a curved panel neither blocks nor is blocked this way.
 - LED bars have no shadows, and their weights grow quickly with the number of segments (over 400 MB on disk for the arena).
 - The regular lights cast no shadows in the fog grid. The beams of the spot lights do, from the shadow maps URP draws for them, so the light needs shadows enabled and must lie within the shadow distance of the URP asset.

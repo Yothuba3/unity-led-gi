@@ -103,11 +103,24 @@ public sealed class LedGiBars : MonoBehaviour
         }
     }
 
+    internal bool DrivesGlobals => globalsOwner == this;
+
+    /// <summary>The bar volume as the shadow ratio of a stage that is not the main one reads it (see LedGiStage.AppendOtherStages).</summary>
+    internal void WriteGlobals(CommandBuffer c)
+    {
+        c.SetGlobalTexture("_LedGiBarShR", shR);
+        c.SetGlobalTexture("_LedGiBarShG", shG);
+        c.SetGlobalTexture("_LedGiBarShB", shB);
+        c.SetGlobalVector("_LedGiBarVolMin", volumeMin);
+        c.SetGlobalVector("_LedGiBarVolInvSize", new Vector4(1f / volumeSize.x, 1f / volumeSize.y, 1f / volumeSize.z, 0f));
+        c.SetGlobalVector("_LedGiBarParams", new Vector4(debugMode == 3 ? 0f : 1f, normalBias, bakedGridHash != 0 ? 1f : 0f, 0f));
+    }
+
     internal RenderTexture VolumeR => shR;
     internal RenderTexture VolumeG => shG;
     internal RenderTexture VolumeB => shB;
 
-    [System.NonSerialized] private bool drivesGlobals; // this component wrote _LedGiBarParams last time
+    private static LedGiBars globalsOwner; // the component that wrote the _LedGiBar properties last
     private readonly List<Renderer> ownRenderers = new List<Renderer>(); // the tube meshes under this component
     private MaterialPropertyBlock ownBlock; // set while each component gives its meshes its own colors
 
@@ -442,7 +455,7 @@ public sealed class LedGiBars : MonoBehaviour
             // z: the bar volume uses the stage's voxel positions (denser near the panels)
             Shader.SetGlobalVector("_LedGiBarParams", new Vector4(debugMode == 3 ? 0f : 1f, normalBias, bakedGridHash != 0 ? 1f : 0f, 0f));
             StageGridHash = bakedGridHash;
-            drivesGlobals = true;
+            globalsOwner = this;
             return;
         }
         // Without a stage the bars drive receiver mode 8 by themselves: their volume is the merged volume and the
@@ -464,9 +477,10 @@ public sealed class LedGiBars : MonoBehaviour
     // The bars were added to the main stage and are not any more.
     private void ClearGlobals()
     {
-        if (drivesGlobals)
-            Shader.SetGlobalVector("_LedGiBarParams", Vector4.zero);
-        drivesGlobals = false;
+        if (!ReferenceEquals(globalsOwner, this))
+            return;
+        Shader.SetGlobalVector("_LedGiBarParams", Vector4.zero);
+        globalsOwner = null;
     }
 
     // With several bars components the mesh of each needs its own colors.
