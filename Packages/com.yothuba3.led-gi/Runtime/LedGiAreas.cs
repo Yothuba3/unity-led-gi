@@ -438,7 +438,7 @@ internal static class LedGiAreas
     }
 
     // One area alone is cut at its volume only when it asks for it (LedGiArea.alwaysEndAtVolume).
-    private static bool Cut => lit.Count > 1 || (lit.Count == 1 && lit[0].alwaysEndAtVolume);
+    internal static bool Cut => lit.Count > 1 || (lit.Count == 1 && lit[0].alwaysEndAtVolume);
 
     private static void Unpublish()
     {
@@ -451,7 +451,7 @@ internal static class LedGiAreas
     }
 
     // 1 / distance. Without a fade the light ends right at the face.
-    private static Vector4 Inverse(Vector3 distance, float w)
+    internal static Vector4 Inverse(Vector3 distance, float w)
     {
         return new Vector4(1f / Mathf.Max(distance.x, 1e-4f), 1f / Mathf.Max(distance.y, 1e-4f), 1f / Mathf.Max(distance.z, 1e-4f), w);
     }

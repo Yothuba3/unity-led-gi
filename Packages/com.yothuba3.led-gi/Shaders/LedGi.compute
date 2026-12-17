@@ -684,7 +684,7 @@ float4 _FogRayBL;         // view ray per meter of forward distance (the four sc
 float4 _FogRayBR;
 float4 _FogRayTL;
 float4 _FogRayTR;
-float4 _FogRange;         // x: forward distance of the first slice (m), y: covered range (m), z: slice distribution exponent, w: density (1/m)
+float4 _FogRange;         // x: forward distance of the first slice (m), y: covered range (m), z: slice distribution exponent
 float4 _FogVolMin;
 float4 _FogVolInvSize;
 float4 _FogAtlas;         // x: number of volumes packed side by side, y: voxels along x of one volume, z: flip the shadow maps, w: 1 while a bar volume is active
@@ -705,6 +705,23 @@ float4 _FogLights;                          // x: number of regular lights, y: t
 float4 _FogLightPositions[FOG_MAX_LIGHTS];  // xyz: position, w: 1 / range^2
 float4 _FogLightColors[FOG_MAX_LIGHTS];     // rgb: color x intensity, w: offset of the cone falloff (1 for a point light)
 float4 _FogLightDirections[FOG_MAX_LIGHTS]; // xyz: direction a spot light points in, w: scale of the cone falloff (0 for a point light)
+
+// Several areas with fog: each adds its part to the grid in a dispatch of its own. The fog of an area fades out with its
+// light, so two areas that overlap in a passage go over into each other.
+#define FOG_MAX_AREAS 8 // LedGiArea.MaxAreas
+float4 _FogArea;                        // x: which of the areas below this dispatch adds, y: how many there are, z: 1: add to what _FogSrc holds
+float4 _FogAreaMin[FOG_MAX_AREAS];      // xyz: lower corner of the volume, w: density of the fog in it (1/m)
+float4 _FogAreaMax[FOG_MAX_AREAS];      // xyz: upper corner
+float4 _FogAreaFadeMin[FOG_MAX_AREAS];  // xyz: 1 / distance over which the area fades out towards its lower faces
+float4 _FogAreaFadeMax[FOG_MAX_AREAS];  // xyz: the same for the upper faces
+
+// Share of an area at a point of the fog: 1 inside its volume, 0 outside (LedGiAreaWeight in LedGiLighting.hlsl).
+float FogAreaWeight(int area, float3 positionWS)
+{
+    float3 w = saturate((positionWS - _FogAreaMin[area].xyz) * _FogAreaFadeMin[area].xyz)
+             * saturate((_FogAreaMax[area].xyz - positionWS) * _FogAreaFadeMax[area].xyz);
+    return w.x * w.y * w.z;
+}
 
 float3 FogRay(float2 uv)
 {
@@ -901,15 +918,25 @@ void FogInject(uint3 id : SV_DispatchThreadID)
     // Several positions across the depth of the cell: a cell is much deeper than it is wide, and one position per cell
     // would turn thin light shafts into steps.
     const int taps = 2;
-    float3 light = 0.0;
-    float inside = 0.0;
+    float3 light = 0.0;  // scattered toward the camera per meter
+    float sigma = 0.0;   // extinction per meter
+    int own = (int)_FogArea.x;
+    int areas = min((int)_FogArea.y, FOG_MAX_AREAS);
     for (int s = 0; s < taps; s++)
     {
         float3 p = _FogCamPos.xyz + ray * FogSliceDistance((id.z + (s + 0.5) / taps) / _FogSize.z);
         float3 uvw = (p - _FogVolMin.xyz) * _FogVolInvSize.xyz;
         if (any(uvw < 0.0) || any(uvw > 1.0))
             continue; // the fog exists inside the volume only
-        inside += 1.0;
+        // The light of this area reaches the fog of every area at the point; the fog it adds is its own.
+        float share = FogAreaWeight(own, p);
+        float density = 0.0;
+        for (int i = 0; i < areas; i++)
+            density += FogAreaWeight(i, p) * _FogAreaMin[i].w;
+        sigma += share * _FogAreaMin[own].w;
+        if (share * density <= 0.0)
+            continue;
+        float3 here = 0.0;
         int shadowSlots = (int)_FogShadow.w;
         int panels = min(shadowSlots + (_FogFlatParams.z > 0.5 ? 1 : 0), FOG_MAX_PANELS);
         for (int k = 0; k < panels; k++)
@@ -935,7 +962,7 @@ void FogInject(uint3 id : SV_DispatchThreadID)
             }
             float3 a = float3((clamp(q.x, 0.5 / nx, 1.0 - 0.5 / nx) + place) / _FogAtlas.x, q.y, q.z);
             // isotropic scattering, so only the mean radiance over all directions (the constant term) is used
-            light += vis * float3(_AtlasR.SampleLevel(sampler_linear_clamp, a, 0).w,
+            here += vis * float3(_AtlasR.SampleLevel(sampler_linear_clamp, a, 0).w,
                                   _AtlasG.SampleLevel(sampler_linear_clamp, a, 0).w,
                                   _AtlasB.SampleLevel(sampler_linear_clamp, a, 0).w);
         }
@@ -945,13 +972,15 @@ void FogInject(uint3 id : SV_DispatchThreadID)
             if (_FogBarVolMin.w > 0.5)
                 b = VolumeWarp(b); // baked for the area's voxel positions
             if (all(b >= 0.0) && all(b <= 1.0))
-                light += float3(_BarR.SampleLevel(sampler_linear_clamp, b, 0).w,
+                here += float3(_BarR.SampleLevel(sampler_linear_clamp, b, 0).w,
                                 _BarG.SampleLevel(sampler_linear_clamp, b, 0).w,
                                 _BarB.SampleLevel(sampler_linear_clamp, b, 0).w);
         }
+        light += here * (share * density);
     }
     light /= taps;
-    if (_FogLights.x > 0.5)
+    sigma /= taps;
+    if (_FogLights.x > 0.5 && _FogAreaMin[own].w > 0.0)
     {
         // The regular lights get more positions across the depth of the cell: the cone of a spot light is often thinner
         // than a cell is deep, and it costs little because no texture is read.
@@ -962,13 +991,11 @@ void FogInject(uint3 id : SV_DispatchThreadID)
             float3 p = _FogCamPos.xyz + ray * FogSliceDistance((id.z + (j + 0.5) / lightTaps) / _FogSize.z);
             float3 uvw = (p - _FogVolMin.xyz) * _FogVolInvSize.xyz;
             if (all(uvw >= 0.0) && all(uvw <= 1.0))
-                regular += FogRegularLights(p);
+                regular += FogRegularLights(p) * (FogAreaWeight(own, p) * _FogAreaMin[own].w);
         }
         light += regular / lightTaps;
     }
-    float sigma = _FogRange.w * inside / taps;
-    // rgb: light scattered toward the camera per meter, a: extinction per meter
-    _FogDst[id] = float4(light * _FogRange.w, sigma);
+    _FogDst[id] = float4(light, sigma) + (_FogArea.z > 0.5 ? _FogSrc.Load(int4(id, 0)) : 0.0);
 }
 
 [numthreads(8, 8, 1)]

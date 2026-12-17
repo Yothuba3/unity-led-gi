@@ -522,7 +522,7 @@ public sealed class LedGiAreaEditor : Editor
         return grid.MinCell[axis].ToString("0.00") + "-" + grid.MaxCell[axis].ToString("0.00");
     }
 
-    // Several active areas: which one draws its fog, and what the others do without.
+    // Several active areas: which one is the main one, and whose fog settings count.
     private static void AreaRole(LedGiArea area)
     {
         IReadOnlyList<LedGiArea> lit = LedGiArea.LitAreas;
@@ -531,7 +531,7 @@ public sealed class LedGiAreaEditor : Editor
         LedGiArea main = LedGiArea.MainArea;
         if (area == main)
         {
-            EditorGUILayout.HelpBox("Main area of " + lit.Count + " active areas: its fog is drawn, and its Receiver Mode and Screen-Space Mask settings count for all of them. The light of every area ends at the faces of its volume.", MessageType.Info);
+            EditorGUILayout.HelpBox("Main area of " + lit.Count + " active areas: its Receiver Mode and Screen-Space Mask settings count for all of them. The light of every area ends at the faces of its volume.", MessageType.Info);
             return;
         }
         bool shown = false;
@@ -543,8 +543,7 @@ public sealed class LedGiAreaEditor : Editor
                 + " can light the scene together, and their volumes have to fit into one 3D texture. Disable an area, raise the Priority of this one or lower the Resolution of the volumes.");
             return;
         }
-        string text = "One of " + lit.Count + " active areas. The main one is \"" + main.name + "\" (see Several Areas > Priority). This area lights what lies inside its volume, with its shadows"
-            + (area.fog ? ". Its fog is not drawn." : ".");
+        string text = "One of " + lit.Count + " active areas. The main one is \"" + main.name + "\" (see Several Areas > Priority). This area lights what lies inside its volume, with its shadows and its fog.";
         EditorGUILayout.HelpBox(text, MessageType.Info);
         if (GUILayout.Button(new GUIContent("Select Main Area")))
             Selection.activeObject = main.gameObject;

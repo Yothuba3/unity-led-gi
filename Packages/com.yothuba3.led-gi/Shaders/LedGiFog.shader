@@ -304,8 +304,15 @@ Shader "Hidden/LedGi/Fog"
         float4 _LedGiBeamRights[LEDGI_BEAM_MAX];     // xyz: right vector of the light (u of the cookie), w: tangent of the half angle of the cone
         float4 _LedGiBeamShadows[LEDGI_BEAM_MAX];    // x: index of the light among URP's additional lights, -1: casts no shadow in the fog
         float4 _LedGiBeamParams;       // x: fog density (1/m), y: extinction of the light on its way from the lamp (1/m), z: brightness, w: first light of this draw
+        // Every area with fog draws the beams of the lights that reach it, cut at its volume.
+        #define LEDGI_FOG_MAX_AREAS 8 // LedGiArea.MaxAreas
+        float4 _LedGiFogAreaParams;                        // x: number of areas below
+        float4 _LedGiFogAreaMin[LEDGI_FOG_MAX_AREAS];      // xyz: lower corner of the volume, w: density of the fog in it (1/m)
+        float4 _LedGiFogAreaMax[LEDGI_FOG_MAX_AREAS];      // xyz: upper corner
+        float4 _LedGiFogAreaFadeMin[LEDGI_FOG_MAX_AREAS];  // xyz: 1 / distance over which the area fades out towards its lower faces
+        float4 _LedGiFogAreaFadeMax[LEDGI_FOG_MAX_AREAS];  // xyz: the same for the upper faces
         float4 _LedGiBeamTargetSize;   // xy: 1 / size of the target in pixels
-        float4 _LedGiBeamCookieParams; // x: 1 while the lights of this draw have a cookie, y: steps of the reference ray march (0: off)
+        float4 _LedGiBeamCookieParams; // x: 1 while the lights of this draw have a cookie, y: steps of the reference ray march (0: off), z: which area the beams are drawn for
         float4 _LedGiBeamCookieMask;   // channels of the cookie that make up its brightness
         float4 _LedGiBeamTableSize;    // x: places along a line, y: offsets of a line from the center, z: directions of a line
         float4 _LedGiBeamRatioParams;  // x: 1 while the lit fraction is available, yz: 1 / size of its textures in pixels
@@ -364,12 +371,24 @@ Shader "Hidden/LedGi/Fog"
             float3 co;      // the camera seen from the lamp
             float t0;       // the part of the ray inside the beam and in front of the scene
             float t1;
-            float enter;    // where the ray enters the fog
+            float enter;    // where the ray enters the fog of the area
+            float front;    // optical depth of the fog of the other areas before that
             float closest;  // where the ray passes the lamp
             float offset;   // how far from the lamp it passes (softened, as in the fog grid)
             float angle0;   // t0 and t1 as angles seen from the lamp
             float angle1;
         };
+
+        // Where a view ray enters and leaves the volume of an area. The volume is cut in the middle of its fades, so that the
+        // volumes of two areas which overlap in a passage meet there.
+        float2 FogAreaSpan(int area, float3 origin, float3 inv)
+        {
+            float3 ta = (_LedGiFogAreaMin[area].xyz + 0.5 / _LedGiFogAreaFadeMin[area].xyz - origin) * inv;
+            float3 tb = (_LedGiFogAreaMax[area].xyz - 0.5 / _LedGiFogAreaFadeMax[area].xyz - origin) * inv;
+            float3 tn = min(ta, tb);
+            float3 tf = max(ta, tb);
+            return float2(max(max(tn.x, max(tn.y, tn.z)), 0.0), min(tf.x, min(tf.y, tf.z)));
+        }
 
         // The part of a view ray that lies inside the beam of a light. uv: where the pixel is on the target.
         bool BeamRange(uint light, float3 positionWS, float2 uv, out BeamRay r)
@@ -387,14 +406,14 @@ Shader "Hidden/LedGi/Fog"
 
             // ... inside the volume (the fog exists there only)
             float3 inv = 1.0 / (abs(dir) > 1e-6 ? dir : 1e-6);
-            float3 boxMax = _LedGiVolMin.xyz + 1.0 / _LedGiVolInvSize.xyz;
-            float3 ta = (_LedGiVolMin.xyz - origin) * inv;
-            float3 tb = (boxMax - origin) * inv;
+            int own = (int)_LedGiBeamCookieParams.z;
+            float3 ta = (_LedGiFogAreaMin[own].xyz - origin) * inv;
+            float3 tb = (_LedGiFogAreaMax[own].xyz - origin) * inv;
             float3 tn = min(ta, tb);
             float3 tf = max(ta, tb);
             t0 = max(t0, max(tn.x, max(tn.y, tn.z)));
             t1 = min(t1, min(tf.x, min(tf.y, tf.z)));
-            float enter = t0;
+            float enter = FogAreaSpan(own, origin, inv).x;
 
             // ... inside the range of the light
             float3 apex = _LedGiBeamPositions[light].xyz;
@@ -460,6 +479,15 @@ Shader "Hidden/LedGi/Fog"
             r.t0 = t0;
             r.t1 = t1;
             r.enter = enter;
+            r.front = 0.0;
+            int areas = min((int)_LedGiFogAreaParams.x, LEDGI_FOG_MAX_AREAS);
+            [loop]
+            for (int a = 0; a < areas; a++)
+            {
+                float2 span = FogAreaSpan(a, origin, inv);
+                if (a != own)
+                    r.front += _LedGiFogAreaMin[a].w * max(min(span.y, enter) - span.x, 0.0);
+            }
             r.closest = -b;
             r.offset = sqrt(max(dot(co, co) - b * b, 0.0) + 0.25);
             r.angle0 = atan((t0 - r.closest) / r.offset);
@@ -477,7 +505,13 @@ Shader "Hidden/LedGi/Fog"
             float f = d2 * _LedGiBeamPositions[light].w;
             float window = saturate(1.0 - f * f);
             float cone = saturate(dot(d, _LedGiBeamDirections[light].xyz) * rsqrt(max(d2, 1e-6)) * _LedGiBeamDirections[light].w + _LedGiBeamColors[light].w);
-            return window * window * cone * cone * exp(-_LedGiBeamParams.y * sqrt(d2) - _LedGiBeamParams.x * (t - r.enter));
+            // the share of the area at the place: its fog fades out with its light
+            int own = (int)_LedGiBeamCookieParams.z;
+            float3 p = _LedGiBeamPositions[light].xyz + d;
+            float3 share = saturate((p - _LedGiFogAreaMin[own].xyz) * _LedGiFogAreaFadeMin[own].xyz)
+                         * saturate((_LedGiFogAreaMax[own].xyz - p) * _LedGiFogAreaFadeMax[own].xyz);
+            return window * window * cone * cone * share.x * share.y * share.z
+                * exp(-_LedGiBeamParams.y * sqrt(d2) - _LedGiBeamParams.x * max(t - r.enter, 0.0) - r.front);
         }
 
         // Where a place (seen from the lamp) falls on the cookie image; the cone is the unit disc.

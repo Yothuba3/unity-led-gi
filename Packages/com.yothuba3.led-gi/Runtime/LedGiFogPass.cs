@@ -7,7 +7,7 @@ using UnityEngine.Rendering.RenderGraphModule;
 using UnityEngine.Rendering.Universal;
 
 /// <summary>
-/// The spot lights whose beams are drawn as cones. LedGiArea fills it for the camera that is about to render.
+/// The spot lights whose beams are drawn as cones. Each LedGiArea with fog fills its own for the camera that is about to render.
 /// The arrays hold LedGiArea.MaxFogLights entries each.
 /// </summary>
 public sealed class LedGiBeams
@@ -23,6 +23,7 @@ public sealed class LedGiBeams
     }
 
     public int count;
+    public int area; // which of the areas with fog (_LedGiFogArea... in LedGiFog.shader)
     public readonly Light[] lights = new Light[LedGiArea.MaxFogLights];
     public readonly Vector4[] positions = new Vector4[LedGiArea.MaxFogLights];  // xyz: position, w: 1 / range^2
     public readonly Vector4[] colors = new Vector4[LedGiArea.MaxFogLights];     // rgb: color x intensity, w: offset of the cone falloff
@@ -71,7 +72,7 @@ public sealed class LedGiFogCompositePass : ScriptableRenderPass
     private RenderTexture depth;
     private RenderTexture froxels;
     private Vector4 froxelParams;
-    private LedGiBeams beams;
+    private readonly List<LedGiBeams> beams = new List<LedGiBeams>(); // one per area with beams
     private readonly MaterialPropertyBlock block = new MaterialPropertyBlock();
 
     private sealed class PassData
@@ -81,7 +82,7 @@ public sealed class LedGiFogCompositePass : ScriptableRenderPass
         public RenderTexture depth;
         public RenderTexture froxels;
         public Vector4 froxelParams;
-        public LedGiBeams beams; // null: no beams
+        public List<LedGiBeams> beams;
         public Vector4 targetSize;     // xy: 1 / size of the target of the pass
         public Vector4 ratioParams;    // x: 1 while the lit fraction is used, yz: 1 / size of its textures
         public TextureHandle shadowMap;
@@ -103,10 +104,15 @@ public sealed class LedGiFogCompositePass : ScriptableRenderPass
         froxelParams = parameters;
     }
 
-    /// <summary>Spot lights whose beams are drawn as cones (null or count 0: none).</summary>
-    public void SetupBeams(LedGiBeams spotBeams)
+    /// <summary>Spot lights whose beams are drawn as cones, one entry per area. The fog without beams: none.</summary>
+    public void SetupBeams(IReadOnlyList<LedGiBeams> spotBeams)
     {
-        beams = spotBeams;
+        beams.Clear();
+        for (int i = 0; i < spotBeams.Count; i++)
+        {
+            if (spotBeams[i].count > 0)
+                beams.Add(spotBeams[i]);
+        }
     }
 
     public override void RecordRenderGraph(RenderGraph renderGraph, ContextContainer frameData)
@@ -115,18 +121,22 @@ public sealed class LedGiFogCompositePass : ScriptableRenderPass
             return;
         UniversalResourceData resources = frameData.Get<UniversalResourceData>();
         RenderTextureDescriptor target = frameData.Get<UniversalCameraData>().cameraTargetDescriptor;
-        LedGiBeams drawn = beams != null && beams.count > 0 ? beams : null;
 
         // Shadows of the beams: URP has drawn a shadow map for every spot light that casts shadows. Find each light among
         // URP's additional lights; the shader looks its shadow map up from that index.
         TextureHandle shadowMap = TextureHandle.nullHandle;
         bool anyShadow = false;
-        if (drawn != null)
+        if (beams.Count > 0)
         {
-            for (int i = 0; i < drawn.count; i++)
-                drawn.shadows[i] = new Vector4(-1f, 0f, 0f, 0f);
+            bool castShadows = false;
+            foreach (LedGiBeams drawn in beams)
+            {
+                for (int i = 0; i < drawn.count; i++)
+                    drawn.shadows[i] = new Vector4(-1f, 0f, 0f, 0f);
+                castShadows |= drawn.castShadows;
+            }
             shadowMap = resources.additionalShadowsTexture;
-            if (drawn.castShadows && shadowMap.IsValid())
+            if (castShadows && shadowMap.IsValid())
             {
                 UniversalLightData lightData = frameData.Get<UniversalLightData>();
                 NativeArray<VisibleLight> visible = lightData.visibleLights;
@@ -137,24 +147,25 @@ public sealed class LedGiFogCompositePass : ScriptableRenderPass
                         continue;
                     Light light = visible[v].light;
                     if (light != null && light.shadows != LightShadows.None)
-                        for (int i = 0; i < drawn.count; i++)
-                            if (ReferenceEquals(drawn.lights[i], light))
-                            {
-                                drawn.shadows[i].x = index;
-                                anyShadow = true;
-                            }
+                        foreach (LedGiBeams drawn in beams)
+                            for (int i = 0; i < drawn.count && drawn.castShadows; i++)
+                                if (ReferenceEquals(drawn.lights[i], light))
+                                {
+                                    drawn.shadows[i].x = index;
+                                    anyShadow = true;
+                                }
                     index++;
                 }
             }
         }
 
         // The lit fraction of each view ray, at reduced resolution. (The reference ray march tests the shadow per step itself.)
-        bool ratio = anyShadow && drawn.referenceSteps <= 0;
+        bool ratio = anyShadow && beams[0].referenceSteps <= 0; // the same for all of them
         TextureHandle ratioOpen = TextureHandle.nullHandle, ratioLit = TextureHandle.nullHandle;
         Vector4 ratioParams = Vector4.zero;
         if (ratio)
         {
-            int down = Mathf.Clamp(drawn.shadowDownscale, 1, 8);
+            int down = Mathf.Clamp(beams[0].shadowDownscale, 1, 8);
             int width = Mathf.Max((target.width + down - 1) / down, 1), height = Mathf.Max((target.height + down - 1) / down, 1);
             var desc = new TextureDesc(width, height)
             {
@@ -174,7 +185,7 @@ public sealed class LedGiFogCompositePass : ScriptableRenderPass
 
             using (IRasterRenderGraphBuilder builder = renderGraph.AddRasterRenderPass("LedGi Beam Ratio", out PassData data))
             {
-                Fill(data, drawn, size);
+                Fill(data, size);
                 data.shadowMap = shadowMap;
                 builder.UseTexture(shadowMap);
                 builder.SetRenderAttachment(rawOpen, 0);
@@ -190,7 +201,7 @@ public sealed class LedGiFogCompositePass : ScriptableRenderPass
             }
             using (IRasterRenderGraphBuilder builder = renderGraph.AddRasterRenderPass("LedGi Beam Ratio Resolve", out PassData data))
             {
-                Fill(data, drawn, size);
+                Fill(data, size);
                 data.ratioOpen = rawOpen;
                 data.ratioLit = rawLit;
                 builder.UseTexture(rawOpen);
@@ -210,7 +221,7 @@ public sealed class LedGiFogCompositePass : ScriptableRenderPass
 
         using (IRasterRenderGraphBuilder builder = renderGraph.AddRasterRenderPass("LedGi Fog", out PassData data))
         {
-            Fill(data, drawn, new Vector4(1f / target.width, 1f / target.height, 0f, 0f));
+            Fill(data, new Vector4(1f / target.width, 1f / target.height, 0f, 0f));
             data.ratioParams = ratioParams;
             data.ratioOpen = ratioOpen;
             data.ratioLit = ratioLit;
@@ -230,7 +241,7 @@ public sealed class LedGiFogCompositePass : ScriptableRenderPass
                 d.block.SetTexture(FroxelsId, d.froxels);
                 d.block.SetVector(FroxelParamsId, d.froxelParams);
                 ctx.cmd.DrawProcedural(Matrix4x4.identity, d.material, LedGiArea.FroxelCompositePass, MeshTopology.Triangles, 3, 1, d.block);
-                if (d.beams == null)
+                if (d.beams.Count == 0)
                     return;
                 d.block.SetVector(BeamRatioParamsId, d.ratioParams);
                 if (d.ratioParams.x > 0.5f)
@@ -238,21 +249,21 @@ public sealed class LedGiFogCompositePass : ScriptableRenderPass
                     d.block.SetTexture(BeamRatioUId, d.ratioOpen);
                     d.block.SetTexture(BeamRatioSId, d.ratioLit);
                 }
-                else if (d.shadowMap.IsValid() && d.beams.referenceSteps > 0)
+                else if (d.shadowMap.IsValid() && d.beams[0].referenceSteps > 0)
                     d.block.SetTexture(ShadowMapId, d.shadowMap);
                 DrawBeams(ctx.cmd, d, LedGiArea.SpotBeamPass);
             });
         }
     }
 
-    private void Fill(PassData data, LedGiBeams drawn, Vector4 targetSize)
+    private void Fill(PassData data, Vector4 targetSize)
     {
         data.material = material;
         data.block = block;
         data.depth = depth;
         data.froxels = froxels;
         data.froxelParams = froxelParams;
-        data.beams = drawn;
+        data.beams = beams;
         data.targetSize = targetSize;
         data.ratioParams = Vector4.zero;
         data.shadowMap = TextureHandle.nullHandle;
@@ -263,7 +274,12 @@ public sealed class LedGiFogCompositePass : ScriptableRenderPass
     /// <summary>One draw call per group of lights (a cone per light). The block is copied by each call, so it is reused.</summary>
     private static void DrawBeams(RasterCommandBuffer cmd, PassData d, int pass)
     {
-        LedGiBeams b = d.beams;
+        foreach (LedGiBeams b in d.beams)
+            DrawBeams(cmd, d, b, pass);
+    }
+
+    private static void DrawBeams(RasterCommandBuffer cmd, PassData d, LedGiBeams b, int pass)
+    {
         MaterialPropertyBlock block = d.block;
         block.SetVectorArray(BeamPositionsId, b.positions);
         block.SetVectorArray(BeamColorsId, b.colors);
@@ -276,7 +292,7 @@ public sealed class LedGiFogCompositePass : ScriptableRenderPass
         {
             bool cookie = group.cookie != null && group.table != null;
             block.SetVector(BeamParamsId, new Vector4(b.parameters.x, b.parameters.y, b.parameters.z, group.first));
-            block.SetVector(BeamCookieParamsId, new Vector4(cookie ? 1f : 0f, b.referenceSteps, 0f, 0f));
+            block.SetVector(BeamCookieParamsId, new Vector4(cookie ? 1f : 0f, b.referenceSteps, b.area, 0f));
             if (cookie)
             {
                 block.SetTexture(BeamCookieId, group.cookie);

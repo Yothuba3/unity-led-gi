@@ -117,6 +117,7 @@ public sealed class LedGiBars : MonoBehaviour
         c.SetGlobalVector("_LedGiBarParams", new Vector4(debugMode == 3 ? 0f : 1f, normalBias, bakedGridHash != 0 ? 1f : 0f, 0f));
     }
 
+    internal bool UsesAreaGrid => bakedGridHash != 0;
     internal RenderTexture VolumeR => shR;
     internal RenderTexture VolumeG => shG;
     internal RenderTexture VolumeB => shB;
