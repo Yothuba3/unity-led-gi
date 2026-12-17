@@ -6,7 +6,7 @@ using UnityEngine.SceneManagement;
 /// that moves like the Scene view (hold the right mouse button to look, WASD / QE to move).
 /// It adds itself when the Show scene starts, so the scene does not need to hold it.
 /// </summary>
-[DefaultExecutionOrder(-9)] // after LedGiShowTurns (which sets the panel brightness), before LedGiStage
+[DefaultExecutionOrder(-9)] // after LedGiShowTurns (which sets the panel brightness), before LedGiArea
 public sealed class LedGiDemoControls : MonoBehaviour
 {
     [Tooltip("LED panels: their image and the light they cast.")]
@@ -22,7 +22,7 @@ public sealed class LedGiDemoControls : MonoBehaviour
     [Tooltip("Show the panel with the switches. H toggles it.")]
     public bool showPanel = true;
 
-    private LedGiStage stage;
+    private LedGiArea area;
     private LedGiBars bars;
     private Renderer[] barRenderers = new Renderer[0];
     private Camera cam;
@@ -45,7 +45,7 @@ public sealed class LedGiDemoControls : MonoBehaviour
     {
         if (!Application.isEditor)
             Screen.SetResolution(1280, 720, FullScreenMode.Windowed);
-        stage = FindFirstObjectByType<LedGiStage>();
+        area = FindFirstObjectByType<LedGiArea>();
         bars = FindFirstObjectByType<LedGiBars>(FindObjectsInactive.Include);
         var found = new System.Collections.Generic.List<Renderer>();
         foreach (Renderer r in FindObjectsByType<Renderer>(FindObjectsInactive.Include, FindObjectsSortMode.None))
@@ -58,10 +58,10 @@ public sealed class LedGiDemoControls : MonoBehaviour
         cameras = FindObjectsByType<Camera>(FindObjectsSortMode.InstanceID);
         System.Array.Sort(cameras, (a, b) => a.depth.CompareTo(b.depth));
         UseCamera(cameras.Length - 1);
-        if (stage != null)
+        if (area != null)
         {
-            fog = stage.fog;
-            gain = stage.GetPanelGains(gain);
+            fog = area.fog;
+            gain = area.GetPanelGains(gain);
         }
         if (bars != null)
             ledBars = bars.isActiveAndEnabled;
@@ -95,18 +95,18 @@ public sealed class LedGiDemoControls : MonoBehaviour
 
     private void Apply()
     {
-        if (stage != null)
+        if (area != null)
         {
-            stage.fog = fog;
+            area.fog = fog;
             if (!led)
             {
                 // The show sequence writes the brightness every frame before this runs; without it the values are kept here.
                 if (ledApplied)
-                    gain = stage.GetPanelGains(gain);
-                stage.SetAllPanelGains(0f);
+                    gain = area.GetPanelGains(gain);
+                area.SetAllPanelGains(0f);
             }
             else if (!ledApplied)
-                stage.SetPanelGains(gain);
+                area.SetPanelGains(gain);
             ledApplied = led;
         }
         if (ledBars != barsApplied)

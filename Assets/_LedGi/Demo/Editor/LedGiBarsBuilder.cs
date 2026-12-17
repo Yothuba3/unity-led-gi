@@ -151,15 +151,15 @@ public static partial class LedGiBuilder
     }
 
     /// <summary>
-    /// Adds LED bars to the open arena scene (the one with an LedGiStage): drops from the truss, bars under the
-    /// ceiling, strips along the side stands and along the runway. The bars get their own volume with the stage's bounds.
+    /// Adds LED bars to the open arena scene (the one with an LedGiArea): drops from the truss, bars under the
+    /// ceiling, strips along the side stands and along the runway. The bars get their own volume with the area's bounds.
     /// </summary>
     public static string AddArenaBars()
     {
-        var stage = Object.FindFirstObjectByType<LedGiStage>();
-        if (stage == null)
-            return "no LedGiStage in the open scene";
-        LedGiBars comp = BeginStageBars(stage);
+        var area = Object.FindFirstObjectByType<LedGiArea>();
+        if (area == null)
+            return "no LedGiArea in the open scene";
+        LedGiBars comp = BeginAreaBars(area);
         comp.segmentsPerBar = 24;
         comp.barRadius = 0.04f;
         comp.intensity = 120f;
@@ -201,35 +201,35 @@ public static partial class LedGiBuilder
             Add(new Vector3(2.15f, 1.62f, z0), new Vector3(2.15f, 1.62f, z0 + 5.6f));
         }
 
-        return "added arena bars\t" + FinishStageBars(comp);
+        return "added arena bars\t" + FinishAreaBars(comp);
     }
 
     /// <summary>
-    /// Starts a set of LED bars that light the stage's merged volume: a "LedBars" child of the stage (an existing one is
-    /// replaced) with the stage's bounds. Add the bars, then call FinishStageBars. The scene must have been saved once,
+    /// Starts a set of LED bars that light the area's merged volume: a "LedBars" child of the area (an existing one is
+    /// replaced) with the area's bounds. Add the bars, then call FinishAreaBars. The scene must have been saved once,
     /// because the baked assets are named after it.
     /// </summary>
-    private static LedGiBars BeginStageBars(LedGiStage stage)
+    private static LedGiBars BeginAreaBars(LedGiArea area)
     {
-        Transform existing = stage.transform.Find("LedBars");
+        Transform existing = area.transform.Find("LedBars");
         if (existing != null)
             Object.DestroyImmediate(existing.gameObject);
 
         var go = new GameObject("LedBars");
-        go.transform.SetParent(stage.transform, false);
+        go.transform.SetParent(area.transform, false);
         var comp = go.AddComponent<LedGiBars>();
         comp.enabled = false;
-        comp.compute = stage.compute;
-        comp.addToStage = true;
+        comp.compute = area.compute;
+        comp.addToArea = true;
         comp.surfaceInsetCells = 0f;
-        comp.volumeMin = stage.volumeMin;
-        comp.volumeSize = stage.volumeSize;
-        comp.volumeResolution = stage.volumeResolution;
+        comp.volumeMin = area.volumeMin;
+        comp.volumeSize = area.volumeSize;
+        comp.volumeResolution = area.volumeResolution;
         return comp;
     }
 
-    /// <summary>Builds the tube mesh of the bars started with BeginStageBars, bakes their weights and enables them.</summary>
-    private static string FinishStageBars(LedGiBars comp)
+    /// <summary>Builds the tube mesh of the bars started with BeginAreaBars, bakes their weights and enables them.</summary>
+    private static string FinishAreaBars(LedGiBars comp)
     {
         GameObject go = comp.gameObject;
         string sceneName = go.scene.name;

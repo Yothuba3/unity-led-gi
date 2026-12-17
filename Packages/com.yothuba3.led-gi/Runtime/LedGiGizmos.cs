@@ -158,7 +158,7 @@ public static class LedGiGizmos
         return c;
     }
 
-    /// <summary>The part of the volume where the light of the stage has its full strength (several stages at once).</summary>
+    /// <summary>The part of the volume where the light of the area has its full strength (several areas at once).</summary>
     public static void DrawFade(Vector3 min, Vector3 size, Vector3 fadeMin, Vector3 fadeMax)
     {
         Vector3 inner = Vector3.Max(size - fadeMin - fadeMax, Vector3.zero);

@@ -7,8 +7,8 @@ using UnityEngine.Rendering.RenderGraphModule;
 using UnityEngine.Rendering.Universal;
 
 /// <summary>
-/// The spot lights whose beams are drawn as cones. LedGiStage fills it for the camera that is about to render.
-/// The arrays hold LedGiStage.MaxFogLights entries each.
+/// The spot lights whose beams are drawn as cones. LedGiArea fills it for the camera that is about to render.
+/// The arrays hold LedGiArea.MaxFogLights entries each.
 /// </summary>
 public sealed class LedGiBeams
 {
@@ -23,12 +23,12 @@ public sealed class LedGiBeams
     }
 
     public int count;
-    public readonly Light[] lights = new Light[LedGiStage.MaxFogLights];
-    public readonly Vector4[] positions = new Vector4[LedGiStage.MaxFogLights];  // xyz: position, w: 1 / range^2
-    public readonly Vector4[] colors = new Vector4[LedGiStage.MaxFogLights];     // rgb: color x intensity, w: offset of the cone falloff
-    public readonly Vector4[] directions = new Vector4[LedGiStage.MaxFogLights]; // xyz: direction, w: scale of the cone falloff
-    public readonly Vector4[] rights = new Vector4[LedGiStage.MaxFogLights];     // xyz: right vector, w: tangent of the half angle
-    public readonly Vector4[] shadows = new Vector4[LedGiStage.MaxFogLights];    // x: index among URP's additional lights, -1: no shadow (set by the pass)
+    public readonly Light[] lights = new Light[LedGiArea.MaxFogLights];
+    public readonly Vector4[] positions = new Vector4[LedGiArea.MaxFogLights];  // xyz: position, w: 1 / range^2
+    public readonly Vector4[] colors = new Vector4[LedGiArea.MaxFogLights];     // rgb: color x intensity, w: offset of the cone falloff
+    public readonly Vector4[] directions = new Vector4[LedGiArea.MaxFogLights]; // xyz: direction, w: scale of the cone falloff
+    public readonly Vector4[] rights = new Vector4[LedGiArea.MaxFogLights];     // xyz: right vector, w: tangent of the half angle
+    public readonly Vector4[] shadows = new Vector4[LedGiArea.MaxFogLights];    // x: index among URP's additional lights, -1: no shadow (set by the pass)
     public readonly List<Group> groups = new List<Group>();
     public Vector4 parameters;  // x: fog density, y: extinction of the light on its way from the lamp, z: brightness
     public Vector4 tableSize;   // size of a cookie table: places along a line, offsets, directions
@@ -38,7 +38,7 @@ public sealed class LedGiBeams
 }
 
 /// <summary>
-/// Adds the fog to the camera color. LedGiStage fills the froxel grid before the camera starts and enqueues this pass
+/// Adds the fog to the camera color. LedGiArea fills the froxel grid before the camera starts and enqueues this pass
 /// per camera, so no renderer feature has to be set up. Each pixel reads the grid once, at its own distance.
 /// The beams of the spot lights are drawn on top as cones (one instance per light), computed per pixel. Their shadows come
 /// from two small passes before that, which count at reduced resolution how much of each view ray is lit.
@@ -185,7 +185,7 @@ public sealed class LedGiFogCompositePass : ScriptableRenderPass
                     d.block.SetTexture(DepthId, d.depth);
                     d.block.SetVector(FroxelParamsId, d.froxelParams);
                     d.block.SetTexture(ShadowMapId, d.shadowMap);
-                    DrawBeams(ctx.cmd, d, LedGiStage.BeamRatioPass);
+                    DrawBeams(ctx.cmd, d, LedGiArea.BeamRatioPass);
                 });
             }
             using (IRasterRenderGraphBuilder builder = renderGraph.AddRasterRenderPass("LedGi Beam Ratio Resolve", out PassData data))
@@ -203,7 +203,7 @@ public sealed class LedGiFogCompositePass : ScriptableRenderPass
                     d.block.SetTexture(BeamRatioUId, d.ratioOpen);
                     d.block.SetTexture(BeamRatioSId, d.ratioLit);
                     d.block.SetVector(BeamTargetSizeId, d.targetSize);
-                    ctx.cmd.DrawProcedural(Matrix4x4.identity, d.material, LedGiStage.BeamRatioResolvePass, MeshTopology.Triangles, 3, 1, d.block);
+                    ctx.cmd.DrawProcedural(Matrix4x4.identity, d.material, LedGiArea.BeamRatioResolvePass, MeshTopology.Triangles, 3, 1, d.block);
                 });
             }
         }
@@ -229,7 +229,7 @@ public sealed class LedGiFogCompositePass : ScriptableRenderPass
                 d.block.SetTexture(DepthId, d.depth);
                 d.block.SetTexture(FroxelsId, d.froxels);
                 d.block.SetVector(FroxelParamsId, d.froxelParams);
-                ctx.cmd.DrawProcedural(Matrix4x4.identity, d.material, LedGiStage.FroxelCompositePass, MeshTopology.Triangles, 3, 1, d.block);
+                ctx.cmd.DrawProcedural(Matrix4x4.identity, d.material, LedGiArea.FroxelCompositePass, MeshTopology.Triangles, 3, 1, d.block);
                 if (d.beams == null)
                     return;
                 d.block.SetVector(BeamRatioParamsId, d.ratioParams);
@@ -240,7 +240,7 @@ public sealed class LedGiFogCompositePass : ScriptableRenderPass
                 }
                 else if (d.shadowMap.IsValid() && d.beams.referenceSteps > 0)
                     d.block.SetTexture(ShadowMapId, d.shadowMap);
-                DrawBeams(ctx.cmd, d, LedGiStage.SpotBeamPass);
+                DrawBeams(ctx.cmd, d, LedGiArea.SpotBeamPass);
             });
         }
     }

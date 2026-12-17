@@ -4,7 +4,7 @@ using UnityEngine;
 /// Moves the set pieces of the LedGiSet scene and adds a few moving props in play mode,
 /// so the dynamic shadows and the fog can be checked in motion. Everything is restored when play mode ends.
 /// </summary>
-[DefaultExecutionOrder(-10)] // move before LedGiStage renders the shadow maps
+[DefaultExecutionOrder(-10)] // move before LedGiArea renders the shadow maps
 public sealed class LedGiSetMotion : MonoBehaviour
 {
     [Tooltip("Slatted screen in front of the centre panel. Slides left and right.")]
@@ -45,7 +45,7 @@ public sealed class LedGiSetMotion : MonoBehaviour
 
         if (!props)
             return;
-        // No hide flags here: FindObjectsByType skips DontSave objects, and the stage finds its casters with it.
+        // No hide flags here: FindObjectsByType skips DontSave objects, and the area finds its casters with it.
         movers = new GameObject("Movers (runtime)");
         spinner = MakeMover(PrimitiveType.Cube, new Vector3(1.8f, 2.6f, 0.08f), white);
         hangerA = MakeMover(PrimitiveType.Cube, new Vector3(2.4f, 0.25f, 0.25f), dark);

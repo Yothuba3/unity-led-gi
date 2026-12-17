@@ -48,7 +48,7 @@ public sealed class LedGiVoxelGrid
     /// density: how many times smaller the voxels next to a panel are than the voxels of the base grid.
     /// range: distance from a panel over which the voxels grow back to the size of the base grid (m).
     /// </summary>
-    public void Build(Vector3 min, Vector3 size, Vector3Int resolution, bool adaptive, IReadOnlyList<LedGiStage.Panel> panels, float density, float range)
+    public void Build(Vector3 min, Vector3 size, Vector3Int resolution, bool adaptive, IReadOnlyList<LedGiArea.Panel> panels, float density, float range)
     {
         Adaptive = adaptive;
         Vector3Int actual = resolution;
@@ -98,9 +98,9 @@ public sealed class LedGiVoxelGrid
 
     // Fills `table` with the texture coordinate at each knot of one axis. Returns the number of voxels along the axis:
     // the base count times the mean density, so the voxels far from the panels keep the size of the base grid.
-    private int BuildTable(int axis, float min, float size, int n, IReadOnlyList<LedGiStage.Panel> panels, float density, float range)
+    private int BuildTable(int axis, float min, float size, int n, IReadOnlyList<LedGiArea.Panel> panels, float density, float range)
     {
-        int count = panels != null ? Mathf.Min(panels.Count, LedGiStage.MaxPanels) : 0;
+        int count = panels != null ? Mathf.Min(panels.Count, LedGiArea.MaxPanels) : 0;
         // The texture coordinate is the running sum of the wanted voxel density.
         float sum = 0f;
         table[0] = 0f;
@@ -110,7 +110,7 @@ public sealed class LedGiVoxelGrid
             float d = 1f;
             for (int i = 0; i < count; i++)
             {
-                LedGiStage.Panel p = panels[i];
+                LedGiArea.Panel p = panels[i];
                 if (p == null || p.voxelDetail <= 0f)
                     continue;
                 // only the panels that face along this axis: the voxels get thinner in the direction the light changes fastest
@@ -138,7 +138,7 @@ public sealed class LedGiVoxelGrid
         pins.Add(Vector2.zero);
         for (int i = 0; i < count && n > 1; i++)
         {
-            LedGiStage.Panel p = panels[i];
+            LedGiArea.Panel p = panels[i];
             if (p == null || p.voxelDetail <= 0f || Mathf.Abs(p.normal.normalized[axis]) < 0.999f)
                 continue;
             float at = (p.origin[axis] - min) / size;
@@ -198,7 +198,7 @@ public sealed class LedGiVoxelGrid
     }
 
     /// <summary>Lowest and highest coordinate of a panel along an axis.</summary>
-    public static void PanelSpan(LedGiStage.Panel p, int axis, out float lo, out float hi)
+    public static void PanelSpan(LedGiArea.Panel p, int axis, out float lo, out float hi)
     {
         float o = p.origin[axis], x = p.axisX[axis], y = p.axisY[axis];
         lo = o + Mathf.Min(x, 0f) + Mathf.Min(y, 0f);

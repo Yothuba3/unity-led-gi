@@ -2,7 +2,7 @@ using System.Collections.Generic;
 using UnityEditor;
 using UnityEngine;
 
-/// <summary>Inspector of LedGiBars. Same layout as the LedGiStage inspector (see LedGiInspectorUI).</summary>
+/// <summary>Inspector of LedGiBars. Same layout as the LedGiArea inspector (see LedGiInspectorUI).</summary>
 [CustomEditor(typeof(LedGiBars))]
 public sealed class LedGiBarsEditor : Editor
 {
@@ -60,7 +60,7 @@ public sealed class LedGiBarsEditor : Editor
         if (problem != null && LedGiInspectorUI.Warning(problem, LedGiInspectorUI.RebakeLabel, LedGiInspectorUI.RebakeTip, !Application.isPlaying))
             rebake = true;
         if (problem == null && !bars.GridMatchesBake
-            && LedGiInspectorUI.Warning("The voxel layout of the stage has changed since the weights were baked, so the light of the bars is computed for the old voxel positions. Re-bake the weights.",
+            && LedGiInspectorUI.Warning("The voxel layout of the area has changed since the weights were baked, so the light of the bars is computed for the old voxel positions. Re-bake the weights.",
                 LedGiInspectorUI.RebakeLabel, LedGiInspectorUI.RebakeTip, !Application.isPlaying))
             rebake = true;
         int zeroBars = 0;
@@ -74,9 +74,9 @@ public sealed class LedGiBarsEditor : Editor
         if (bars.screen && (LedGiInspectorUI.IsZero(bars.screenAxisX) || LedGiInspectorUI.IsZero(bars.screenAxisY) || LedGiInspectorUI.IsZero(bars.screenNormal)))
             LedGiInspectorUI.Warning("The screen has a zero-length edge or normal, so it gives no light. Set Axis X, Axis Y and Normal in Setup.");
 
-        LedGiStage own = bars.Stage;
-        if (bars.Ready && own != null && own != LedGiStage.MainStage && own.isActiveAndEnabled && LedGiStage.LitStages.Count > 1 && !bars.FitsStage)
-            LedGiInspectorUI.Warning("The bars give no light: they belong to the stage \"" + own.name + "\", which is not the main stage, and their volume differs from the stage's. Set Min, Size and Resolution (Setup) to the stage's values and bake again.");
+        LedGiArea own = bars.Area;
+        if (bars.Ready && own != null && own != LedGiArea.MainArea && own.isActiveAndEnabled && LedGiArea.LitAreas.Count > 1 && !bars.FitsArea)
+            LedGiInspectorUI.Warning("The bars give no light: they belong to the area \"" + own.name + "\", which is not the main area, and their volume differs from the area's. Set Min, Size and Resolution (Setup) to the area's values and bake again.");
 
         if (LedGiInspectorUI.Section("bars.pattern", "Pattern"))
         {
@@ -120,7 +120,7 @@ public sealed class LedGiBarsEditor : Editor
                 LedGiInspectorUI.Field(P("volumeSize"), "Size");
                 LedGiInspectorUI.Field(P("volumeResolution"), "Resolution");
                 LedGiInspectorUI.Field(P("surfaceInsetCells"));
-                LedGiInspectorUI.Field(P("addToStage"));
+                LedGiInspectorUI.Field(P("addToArea"));
 
                 LedGiInspectorUI.Group("Bars");
                 LedGiInspectorUI.Field(P("segmentsPerBar"));

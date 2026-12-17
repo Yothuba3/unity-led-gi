@@ -54,17 +54,17 @@ public static class LedGiGroupBuilder
         Box("Bench", new Vector3(-3f, 0.25f, -1.6f), new Vector3(2.4f, 0.5f, 0.6f), wall);
         Box("Plinth", new Vector3(5.2f, 0.5f, 0.5f), new Vector3(0.9f, 1f, 0.9f), wall);
 
-        // --- the stage
-        var stageObject = new GameObject("LED Stage");
-        LedGiStage stage = ObjectFactory.AddComponent<LedGiStage>(stageObject);
-        stage.volumeMin = new Vector3(-8.5f, -0.5f, -5.5f);
-        stage.volumeSize = new Vector3(17f, 6f, 11f);
-        stage.volumeResolution = new Vector3Int(28, 10, 18);
-        stage.tilesX = 20;
-        stage.tilesY = 11;
-        stage.intensity = 11f;
-        stage.debugMode = 8;
-        stage.lightSize = 2f;
+        // --- the area
+        var areaObject = new GameObject("LED Area");
+        LedGiArea area = ObjectFactory.AddComponent<LedGiArea>(areaObject);
+        area.volumeMin = new Vector3(-8.5f, -0.5f, -5.5f);
+        area.volumeSize = new Vector3(17f, 6f, 11f);
+        area.volumeResolution = new Vector3Int(28, 10, 18);
+        area.tilesX = 20;
+        area.tilesY = 11;
+        area.intensity = 11f;
+        area.debugMode = 8;
+        area.lightSize = 2f;
 
         // --- 40 LEDs on the walls, each with its own size and image
         var walls = new GameObject("LED Walls (group, stays)");
@@ -85,7 +85,7 @@ public static class LedGiGroupBuilder
             Led(walls.transform, made++, new Vector3(-7.95f, 2f, -3.6f + i * 1.2f), -90f, new Vector2(0.35f, 2.8f), 1, i / 6f);
         for (int i = 0; i < 8; i++) // in the small room
             Led(walls.transform, made++, new Vector3(7.95f, 1.2f + 1.4f * (i % 2), -3.5f + 1.1f * (i / 2) * 2f), 90f, new Vector2(1.6f, 1.1f), 2, i * 0.37f);
-        LedGiPanelGroup still = Group(walls, stage, false);
+        LedGiPanelGroup still = Group(walls, area, false);
 
         // --- a ring of 20 LEDs under the ceiling that turns
         var ring = new GameObject("LED Ring (group, moves)");
@@ -97,7 +97,7 @@ public static class LedGiGroupBuilder
             GameObject led = Led(ring.transform, made + i, ring.transform.position + outwards * 1.5f + Vector3.up * (0.15f * (i % 2)), angle + 180f, new Vector2(0.42f, 0.7f), 1, i / 10f);
             led.transform.Rotate(-40f, 0f, 0f); // down towards the floor
         }
-        LedGiPanelGroup turning = Group(ring, stage, true);
+        LedGiPanelGroup turning = Group(ring, area, true);
         ring.AddComponent<LedGiGroupSpin>();
 
         // --- camera
@@ -114,9 +114,9 @@ public static class LedGiGroupBuilder
         still.Apply();
         turning.Apply();
         EditorSceneManager.SaveScene(scene, ScenePath);
-        stage.weights = AssetDatabase.LoadAssetAtPath<Texture2D>(WeightsPath);
-        Debug.Log("LedGi panel group demo: " + LedGiBaker.Rebake(stage, WeightsPath) + "\t" + still.Problem + turning.Problem);
-        EditorUtility.SetDirty(stage);
+        area.weights = AssetDatabase.LoadAssetAtPath<Texture2D>(WeightsPath);
+        Debug.Log("LedGi panel group demo: " + LedGiBaker.Rebake(area, WeightsPath) + "\t" + still.Problem + turning.Problem);
+        EditorUtility.SetDirty(area);
         EditorSceneManager.SaveScene(scene, ScenePath);
         AssetDatabase.SaveAssets();
     }
@@ -133,10 +133,10 @@ public static class LedGiGroupBuilder
         return true;
     }
 
-    private static LedGiPanelGroup Group(GameObject owner, LedGiStage stage, bool moves)
+    private static LedGiPanelGroup Group(GameObject owner, LedGiArea area, bool moves)
     {
         var group = owner.AddComponent<LedGiPanelGroup>();
-        group.stage = stage;
+        group.area = area;
         group.moves = moves;
         group.AddChildren();
         return group;

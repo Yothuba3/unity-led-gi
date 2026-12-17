@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using UnityEngine;
+using UnityEngine.Scripting.APIUpdating;
 using UnityEngine.Experimental.Rendering;
 using UnityEngine.Rendering;
 using UnityEngine.Rendering.Universal;
@@ -10,7 +11,8 @@ using UnityEngine.Rendering.Universal;
 /// texture, multiplied by baked weights and written to an L1 spherical harmonics volume. Receivers only read the volume, whatever the panel count.
 /// </summary>
 [ExecuteAlways]
-public sealed class LedGiStage : MonoBehaviour
+[MovedFrom(false, null, null, "LedGiStage")] // its name up to 0.2.0: Unity renames it in scripts
+public sealed class LedGiArea : MonoBehaviour
 {
     public const int VideoWidth = 1920;
     public const int VideoHeight = 1080;
@@ -41,7 +43,7 @@ public sealed class LedGiStage : MonoBehaviour
         [HideInInspector] public bool castShadows = true;
         [Tooltip("For a panel that moves (needs Setup > Panels Follow Renderers): its light is worked out every frame from where the panel is, instead of from weights. For the voxels far from the panel its tiles are merged into fewer patches.")]
         [HideInInspector] public bool direct;
-        [Tooltip("Resolution of this panel's shadow map. 0: the stage's Shadows > Resolution. A small panel, or one whose shadows may be soft, can use a smaller map: drawing the maps is the main cost of a panel that casts shadows.")]
+        [Tooltip("Resolution of this panel's shadow map. 0: the area's Shadows > Resolution. A small panel, or one whose shadows may be soft, can use a smaller map: drawing the maps is the main cost of a panel that casts shadows.")]
         [HideInInspector] public int shadowResolution;
         [Tooltip("The shadows of the static objects (Static > Contribute GI) are baked into this panel's weights. They cost nothing per frame, and a panel without a shadow map (a curved one too) gets shadows this way. If the panel has a shadow map, the baked objects are left out of it. The panel then stays where it was baked, also with Setup > Panels Follow Renderers on. Needs a re-bake after changing it or a static object.")]
         [HideInInspector] public bool bakeStatic;
@@ -90,7 +92,7 @@ public sealed class LedGiStage : MonoBehaviour
     public Texture2D weights;
     [Tooltip("Number of voxels packed into one row of the weights texture.")]
     [Min(1)] public int weightColumns = 16;
-    [Tooltip("The panels follow the transforms of their renderers while the scene runs: move, rotate or scale a panel and its light, its shadows and the fog follow. The weights are worked out on the GPU, again for each panel that moved, so the baked Weights texture is not used (except for panels with Bake Static, which stay where they were baked) and panels can be added without baking. A panel that stands still costs nothing extra. With Voxel Layout = Denser Near Panels the voxels stay where they were when the stage was built.")]
+    [Tooltip("The panels follow the transforms of their renderers while the scene runs: move, rotate or scale a panel and its light, its shadows and the fog follow. The weights are worked out on the GPU, again for each panel that moved, so the baked Weights texture is not used (except for panels with Bake Static, which stay where they were baked) and panels can be added without baking. A panel that stands still costs nothing extra. With Voxel Layout = Denser Near Panels the voxels stay where they were when the area was built.")]
     public bool panelsFollowRenderers;
     [Tooltip("Rectangles marked Moving: how large a merged patch of tiles may look from a voxel (its diagonal / its distance). Smaller: closer to the light of every single tile, and more work. Other meshes always use a fine value: with them it makes no difference to the cost.")]
     [Range(0.1f, 1f)] public float movingPanelDetail = 0.35f;
@@ -197,13 +199,13 @@ public sealed class LedGiStage : MonoBehaviour
     [Tooltip("For comparisons only: draw the beams with a plain ray march of this many steps (shadow map and cookie read at every step) instead. 0: off.")]
     [Range(0, 128)] public int fogBeamReferenceSteps;
 
-    [Tooltip("Matters while several stages are active. The stage with the highest priority is the main stage: only its fog is drawn, and its Receiver Mode and Screen-Space Mask settings count for all of them. With equal priorities the first one in the Hierarchy wins.")]
+    [Tooltip("Matters while several areas are active. The area with the highest priority is the main area: only its fog is drawn, and its Receiver Mode and Screen-Space Mask settings count for all of them. With equal priorities the first one in the Hierarchy wins.")]
     public int priority;
-    [Tooltip("Matters while several stages are active: the light of each then ends at the faces of its volume. Distance over which the light fades out towards the lower faces (-X, -Y, -Z) of the volume (meters). Let the volumes of two rooms overlap in the passage between them and fade both over the overlap. 0: the light ends at the face, as it should at a wall.")]
+    [Tooltip("Matters while several areas are active: the light of each then ends at the faces of its volume. Distance over which the light fades out towards the lower faces (-X, -Y, -Z) of the volume (meters). Let the volumes of two rooms overlap in the passage between them and fade both over the overlap. 0: the light ends at the face, as it should at a wall.")]
     public Vector3 fadeMin;
     [Tooltip("The same for the upper faces (+X, +Y, +Z) of the volume (meters).")]
     public Vector3 fadeMax;
-    [Tooltip("The light ends at the faces of the volume while this is the only active stage too. Turn it on for every stage when stages are switched on and off (one per room): the last one left then does not light the other rooms. Off: a single stage also lights what lies outside its volume, with the light at the nearest point of the volume.")]
+    [Tooltip("The light ends at the faces of the volume while this is the only active area too. Turn it on for every area when areas are switched on and off (one per room): the last one left then does not light the other rooms. Off: a single area also lights what lies outside its volume, with the light at the nearest point of the volume.")]
     public bool alwaysEndAtVolume;
 
     [Tooltip("Scene view gizmos for the volume, the panels and the shadow maps.")]
@@ -457,12 +459,12 @@ public sealed class LedGiStage : MonoBehaviour
     public const int SpotBeamPass = 4;
     public const int BeamRatioPass = 5;
     public const int BeamRatioResolvePass = 6;
-    private const int StageLightPass = 7;
-    private const int StageRatioPass = 8;
+    private const int OthersLightPass = 7;
+    private const int OthersRatioPass = 8;
     private RenderTexture maskDepth;
     private RenderTexture maskA;
     private RenderTexture maskB;
-    // Several stages: the light of all the others with and without shadows, and the ratio of the two
+    // Several areas: the light of all the others with and without shadows, and the ratio of the two
     private RenderTexture othersLit;
     private RenderTexture othersFull;
     private RenderTexture othersMask;
@@ -541,26 +543,26 @@ public sealed class LedGiStage : MonoBehaviour
         public RenderTexture froxelIntegrated;
     }
 
-    // Not the main stage: its shadow maps are drawn when a camera sees its volume, not at every update.
+    // Not the main area: its shadow maps are drawn when a camera sees its volume, not at every update.
     private bool shadowMapsStale;
     private bool shadowMapsDrawn;
-    private bool shadowMomentsStale; // the copy for the fog is left out, as only the main stage has fog
-    private LedGiBars sharedBars;    // the bars that are part of the light this stage shares
+    private bool shadowMomentsStale; // the copy for the fog is left out, as only the main area has fog
+    private LedGiBars sharedBars;    // the bars that are part of the light this area shares
     private readonly Plane[] cameraPlanes = new Plane[6];
 
-    /// <summary>Number of stages that can light the scene together.</summary>
-    public const int MaxStages = LedGiStages.MaxStages;
+    /// <summary>Number of areas that can light the scene together.</summary>
+    public const int MaxAreas = LedGiAreas.MaxAreas;
 
-    /// <summary>The stage whose fog is drawn (see priority). Null: no stage is active and ready.</summary>
-    public static LedGiStage MainStage => LedGiStages.Main;
+    /// <summary>The area whose fog is drawn (see priority). Null: no area is active and ready.</summary>
+    public static LedGiArea MainArea => LedGiAreas.Main;
 
-    /// <summary>The stages that light the scene together, the main stage first (at most MaxStages).</summary>
-    public static IReadOnlyList<LedGiStage> LitStages => LedGiStages.Lit;
+    /// <summary>The areas that light the scene together, the main area first (at most MaxAreas).</summary>
+    public static IReadOnlyList<LedGiArea> LitAreas => LedGiAreas.Lit;
 
-    /// <summary>The stage an object belongs to: a parent, else the one whose volume it lies in, else the first one of the scene.</summary>
-    public static LedGiStage StageOf(Component component)
+    /// <summary>The area an object belongs to: a parent, else the one whose volume it lies in, else the first one of the scene.</summary>
+    public static LedGiArea AreaOf(Component component)
     {
-        return LedGiStages.Nearest(component);
+        return LedGiAreas.Nearest(component);
     }
 
     private readonly Dictionary<Camera, CameraTargets> cameraTargets = new Dictionary<Camera, CameraTargets>();
@@ -629,7 +631,7 @@ public sealed class LedGiStage : MonoBehaviour
 
     /// <summary>
     /// True when the light of the panel comes with the baked shadows of the static objects. While the panels follow their
-    /// renderers this panel keeps its baked weights, unless they no longer fit the stage.
+    /// renderers this panel keeps its baked weights, unless they no longer fit the area.
     /// </summary>
     public bool UsesBakedStatic(Panel panel)
     {
@@ -746,7 +748,7 @@ public sealed class LedGiStage : MonoBehaviour
         return Mathf.Max(volumes, 1);
     }
 
-    /// <summary>Resolution of a panel's shadow map: its own, or the stage's when it has none.</summary>
+    /// <summary>Resolution of a panel's shadow map: its own, or the area's when it has none.</summary>
     public int ShadowResolutionOf(Panel panel)
     {
         return panel.shadowResolution > 0 ? panel.shadowResolution : shadowResolution;
@@ -918,7 +920,7 @@ public sealed class LedGiStage : MonoBehaviour
             if (gizmos.shadowFrustum && p.CastsShadows)
                 LedGiGizmos.DrawShadowFrustum(p.origin, p.axisX, p.axisY, p.normal, shadowFov, 3f, Mathf.Max(shadowPullBack, 0f));
         }
-        if (gizmos.volumeBounds && LedGiStages.Lit.Count > 1 && (fadeMin != Vector3.zero || fadeMax != Vector3.zero))
+        if (gizmos.volumeBounds && LedGiAreas.Lit.Count > 1 && (fadeMin != Vector3.zero || fadeMax != Vector3.zero))
             LedGiGizmos.DrawFade(volumeMin, volumeSize, fadeMin, fadeMax);
     }
 #endif
@@ -957,7 +959,7 @@ public sealed class LedGiStage : MonoBehaviour
     private void OnEnable()
     {
         Normalize();
-        LedGiStages.Add(this);
+        LedGiAreas.Add(this);
         Allocate();
         UpdateNow();
         RenderPipelineManager.beginCameraRendering += OnBeginCameraRendering;
@@ -966,7 +968,7 @@ public sealed class LedGiStage : MonoBehaviour
     private void OnDisable()
     {
         RenderPipelineManager.beginCameraRendering -= OnBeginCameraRendering;
-        LedGiStages.Remove(this);
+        LedGiAreas.Remove(this);
         Release();
 #if UNITY_EDITOR
         gizmoReadback.Clear();
@@ -1065,7 +1067,7 @@ public sealed class LedGiStage : MonoBehaviour
     /// </summary>
     private void OnBeginCameraRendering(ScriptableRenderContext context, Camera cam)
     {
-        if (!Ready || !LedGiStages.DrivesGlobals(this))
+        if (!Ready || !LedGiAreas.DrivesGlobals(this))
             return;
         // A texture nobody has set reads as gray, which would halve the light: no mask means no shadows.
         if (Shader.GetGlobalTexture(ShadowMaskId) == null)
@@ -1073,8 +1075,8 @@ public sealed class LedGiStage : MonoBehaviour
         if (!AutoCameraPasses || shadowMaps == null)
             return;
         bool handled = cam.cameraType == CameraType.Game || cam.cameraType == CameraType.SceneView;
-        if (LedGiStages.Lit.Count > 1 && (autoShadowMask || !handled))
-            Shader.SetGlobalVector("_LedGiStagesMaskParams", Vector4.zero); // the mask of another camera
+        if (LedGiAreas.Lit.Count > 1 && (autoShadowMask || !handled))
+            Shader.SetGlobalVector("_LedGiAreasMaskParams", Vector4.zero); // the mask of another camera
         if (!handled)
             return;
         // Needed without shadows too: in mode 8 the mask is also what cuts each panel's light behind the panel.
@@ -1153,7 +1155,7 @@ public sealed class LedGiStage : MonoBehaviour
         fogDepth = keepFogDepth;
     }
 
-    /// <summary>Another stage is the main one now: the targets of the passes per camera are not needed any more.</summary>
+    /// <summary>Another area is the main one now: the targets of the passes per camera are not needed any more.</summary>
     internal void StopDrivingGlobals()
     {
         PurgeCameraTargets(true);
@@ -1451,7 +1453,7 @@ public sealed class LedGiStage : MonoBehaviour
             Allocate();
         if (!Ready)
         {
-            LedGiStages.Report(this, false);
+            LedGiAreas.Report(this, false);
             return;
         }
         if (debugMode != 8)
@@ -1461,15 +1463,15 @@ public sealed class LedGiStage : MonoBehaviour
             Allocate(); // switched on or off
             if (!Ready)
             {
-                LedGiStages.Report(this, false);
+                LedGiAreas.Report(this, false);
                 return;
             }
         }
         // The slots do not depend on where the panels are, so a move needs no new targets.
         if (panelsFollowRenderers && FollowRenderers())
             slotSignature = SlotSignature();
-        LedGiStages.Report(this, true);
-        bool main = LedGiStages.DrivesGlobals(this);
+        LedGiAreas.Report(this, true);
+        bool main = LedGiAreas.DrivesGlobals(this);
         cmd.Clear();
         AppendPattern(cmd);
         AppendUpdate(cmd, true, true);
@@ -1484,7 +1486,7 @@ public sealed class LedGiStage : MonoBehaviour
             SetGlobals();
         else
             SetPanelBlocks();
-        LedGiStages.Publish(this);
+        LedGiAreas.Publish(this);
     }
 
     /// <summary>Brightness of one panel's image (0 to 1).</summary>
@@ -1828,7 +1830,7 @@ public sealed class LedGiStage : MonoBehaviour
     private void AppendMerge(CommandBuffer c)
     {
         mergedHasBars = false;
-        if (debugMode != 8 || mergedR == null || !LedGiStages.DrivesGlobals(this))
+        if (debugMode != 8 || mergedR == null || !LedGiAreas.DrivesGlobals(this))
             return;
         Texture barR = Shader.GetGlobalTexture("_LedGiBarShR");
         Texture barG = Shader.GetGlobalTexture("_LedGiBarShG");
@@ -1837,7 +1839,7 @@ public sealed class LedGiStage : MonoBehaviour
         mergedHasBars = Shader.GetGlobalVector("_LedGiBarParams").x > 0.5f && barVolume != null && barG != null && barB != null
             && barVolume.width == VoxelResolution.x && barVolume.height == VoxelResolution.y && barVolume.volumeDepth == VoxelResolution.z
             && (Vector3)Shader.GetGlobalVector("_LedGiBarVolMin") == volumeMin
-            && LedGiBars.StageGridHash == Grid.Hash; // baked for the same voxel positions
+            && LedGiBars.AreaGridHash == Grid.Hash; // baked for the same voxel positions
         c.SetComputeIntParam(compute, "_MergeBars", mergedHasBars ? 1 : 0);
         c.SetComputeTextureParam(compute, kVolumeMerge, "_AtlasR", shR);
         c.SetComputeTextureParam(compute, kVolumeMerge, "_AtlasG", shG);
@@ -1851,12 +1853,12 @@ public sealed class LedGiStage : MonoBehaviour
         c.DispatchCompute(compute, kVolumeMerge, Groups(VoxelResolution.x, 4), Groups(VoxelResolution.y, 4), Groups(VoxelResolution.z, 4));
     }
 
-    // Several stages are active and this one is not the main one: its light goes into the texture they share.
+    // Several areas are active and this one is not the main one: its light goes into the texture they share.
     private void AppendShare(CommandBuffer c)
     {
-        if (!LedGiStages.Place(this, out Vector4 front, out Vector4 behind, out RenderTexture r, out RenderTexture g, out RenderTexture b))
+        if (!LedGiAreas.Place(this, out Vector4 front, out Vector4 behind, out RenderTexture r, out RenderTexture g, out RenderTexture b))
             return;
-        LedGiBars bars = LedGiStages.BarsOf(this);
+        LedGiBars bars = LedGiAreas.BarsOf(this);
         sharedBars = bars;
         mergedHasBars = bars != null;
         FillSlotPlanes();
@@ -1878,7 +1880,7 @@ public sealed class LedGiStage : MonoBehaviour
     }
 
     /// <summary>
-    /// The plane and the rectangle of every flat panel, for the surfaces that read the light of this stage from the
+    /// The plane and the rectangle of every flat panel, for the surfaces that read the light of this area from the
     /// shared texture. Returns how many there are.
     /// </summary>
     internal int FillFlatPanels(int first)
@@ -1889,17 +1891,17 @@ public sealed class LedGiStage : MonoBehaviour
             if (panels[i].curved)
                 continue;
             int at = first + count;
-            FlatPanel(panels[i], out LedGiStages.planes[at], out LedGiStages.origins[at], out LedGiStages.axesX[at], out LedGiStages.axesY[at],
+            FlatPanel(panels[i], out LedGiAreas.planes[at], out LedGiAreas.origins[at], out LedGiAreas.axesX[at], out LedGiAreas.axesY[at],
                 out float margin);
-            LedGiStages.margins[at] = new Vector4(margin, panels[i].CastsShadows ? 1f : 0f, 0f, 0f);
+            LedGiAreas.margins[at] = new Vector4(margin, panels[i].CastsShadows ? 1f : 0f, 0f, 0f);
             count++;
         }
         return count;
     }
 
     /// <summary>
-    /// Makes this stage the one the surfaces, the shadow mask and the fog read. UpdateNow does it for the main stage;
-    /// with several active stages, calling it on another one replaces the main stage's light until its next update.
+    /// Makes this area the one the surfaces, the shadow mask and the fog read. UpdateNow does it for the main area;
+    /// with several active areas, calling it on another one replaces the main area's light until its next update.
     /// </summary>
     public void SetGlobals()
     {
@@ -1908,7 +1910,7 @@ public sealed class LedGiStage : MonoBehaviour
         SetPanelBlocks();
     }
 
-    // What the surfaces, the shadow mask and the fog read of a stage. c: null to set it at once.
+    // What the surfaces, the shadow mask and the fog read of an area. c: null to set it at once.
     private void WriteGlobals(CommandBuffer c)
     {
         SetGlobal(c, "_LedGiShR", shR);
@@ -2075,10 +2077,10 @@ public sealed class LedGiStage : MonoBehaviour
     }
 
     /// <summary>
-    /// The casters of a stage that is not the main one, from the list the main stage has just collected: only those that
+    /// The casters of an area that is not the main one, from the list the main area has just collected: only those that
     /// reach into its volume. The light of its panels stays inside, so nothing else can block it.
     /// </summary>
-    private void PickCasters(LedGiStage main)
+    private void PickCasters(LedGiArea main)
     {
         casters.Clear();
         var box = new Bounds(volumeMin + volumeSize * 0.5f, volumeSize);
@@ -2208,7 +2210,7 @@ public sealed class LedGiStage : MonoBehaviour
         cmd.Clear();
         AppendShadowMaps(cmd);
         Graphics.ExecuteCommandBuffer(cmd);
-        if (LedGiStages.DrivesGlobals(this))
+        if (LedGiAreas.DrivesGlobals(this))
             SetGlobals();
     }
 
@@ -2336,7 +2338,7 @@ public sealed class LedGiStage : MonoBehaviour
         c.SetComputeVectorArrayParam(compute, "_FogLightColors", fogLightColors);
         c.SetComputeVectorArrayParam(compute, "_FogLightDirections", fogLightDirections);
         Vector4 barMin = bars ? Shader.GetGlobalVector("_LedGiBarVolMin") : Vector4.zero;
-        barMin.w = bars ? Shader.GetGlobalVector("_LedGiBarParams").z : 0f; // 1: the bar volume uses the stage's voxel positions
+        barMin.w = bars ? Shader.GetGlobalVector("_LedGiBarParams").z : 0f; // 1: the bar volume uses the area's voxel positions
         c.SetComputeVectorParam(compute, "_FogBarVolMin", barMin);
         c.SetComputeVectorParam(compute, "_FogBarVolInvSize", bars ? Shader.GetGlobalVector("_LedGiBarVolInvSize") : Vector4.one);
         c.SetComputeTextureParam(compute, kFogInject, "_FogShadowMoments", shadowMoments);
@@ -2589,7 +2591,7 @@ public sealed class LedGiStage : MonoBehaviour
         AppendMaskBlur(c, maskA, maskB);
         c.SetGlobalTexture(ShadowMaskId, maskA);
         c.SetGlobalVector("_LedGiShadowMaskSize", new Vector4(maskA.width, maskA.height, 1f / maskA.width, 1f / maskA.height));
-        AppendOtherStages(c, cam, !drawDepth);
+        AppendOtherAreas(c, cam, !drawDepth);
     }
 
     private void AppendMaskBlur(CommandBuffer c, RenderTexture mask, RenderTexture scratch)
@@ -2610,20 +2612,20 @@ public sealed class LedGiStage : MonoBehaviour
         }
     }
 
-    // The main stage, with several lit: one ratio of shadowed to unshadowed light for all the other stages together. The
-    // light of each stage the camera sees is added up with and without its shadows, then the two are divided.
-    private void AppendOtherStages(CommandBuffer c, Camera cam, bool collect)
+    // The main area, with several lit: one ratio of shadowed to unshadowed light for all the other areas together. The
+    // light of each area the camera sees is added up with and without its shadows, then the two are divided.
+    private void AppendOtherAreas(CommandBuffer c, Camera cam, bool collect)
     {
-        IReadOnlyList<LedGiStage> lit = LedGiStages.Lit;
-        if (lit.Count < 2 || LedGiStages.Main != this)
+        IReadOnlyList<LedGiArea> lit = LedGiAreas.Lit;
+        if (lit.Count < 2 || LedGiAreas.Main != this)
             return;
         GeometryUtility.CalculateFrustumPlanes(cam, cameraPlanes);
         bool any = false, barsChanged = false;
         for (int i = 1; i < lit.Count; i++)
         {
-            LedGiStage stage = lit[i];
-            if (stage.shadowSlots == 0 || stage.shadowMaps == null || !stage.Ready
-                || !GeometryUtility.TestPlanesAABB(cameraPlanes, new Bounds(stage.volumeMin + stage.volumeSize * 0.5f, stage.volumeSize + Vector3.one * 0.1f)))
+            LedGiArea area = lit[i];
+            if (area.shadowSlots == 0 || area.shadowMaps == null || !area.Ready
+                || !GeometryUtility.TestPlanesAABB(cameraPlanes, new Bounds(area.volumeMin + area.volumeSize * 0.5f, area.volumeSize + Vector3.one * 0.1f)))
                 continue;
             if (!any)
             {
@@ -2642,36 +2644,36 @@ public sealed class LedGiStage : MonoBehaviour
                 c.SetRenderTarget(othersTargets, othersLit);
                 c.ClearRenderTarget(false, true, Color.clear);
             }
-            if (stage.shadowMapsStale)
+            if (area.shadowMapsStale)
             {
                 if (collect)
                     CollectCasters(true);
                 collect = false;
-                stage.PickCasters(this);
-                stage.DrawShadowMaps(c, false);
+                area.PickCasters(this);
+                area.DrawShadowMaps(c, false);
             }
-            stage.WriteGlobals(c);
-            if (stage.sharedBars != null)
+            area.WriteGlobals(c);
+            if (area.sharedBars != null)
             {
-                stage.sharedBars.WriteGlobals(c);
+                area.sharedBars.WriteGlobals(c);
                 barsChanged = true;
             }
-            c.SetGlobalFloat("_LedGiStagesIndex", i);
+            c.SetGlobalFloat("_LedGiAreasIndex", i);
             c.SetRenderTarget(othersTargets, othersLit);
-            c.DrawProcedural(Matrix4x4.identity, fogMaterial, StageLightPass, MeshTopology.Triangles, 3, 1);
+            c.DrawProcedural(Matrix4x4.identity, fogMaterial, OthersLightPass, MeshTopology.Triangles, 3, 1);
         }
         if (!any)
             return;
         WriteGlobals(c);
         if (barsChanged)
-            LedGiStages.RestoreBars(c);
-        c.SetGlobalTexture("_LedGiStagesLit", othersLit);
-        c.SetGlobalTexture("_LedGiStagesFull", othersFull);
+            LedGiAreas.RestoreBars(c);
+        c.SetGlobalTexture("_LedGiAreasLit", othersLit);
+        c.SetGlobalTexture("_LedGiAreasFull", othersFull);
         c.SetRenderTarget(othersMask);
-        c.DrawProcedural(Matrix4x4.identity, fogMaterial, StageRatioPass, MeshTopology.Triangles, 3, 1);
+        c.DrawProcedural(Matrix4x4.identity, fogMaterial, OthersRatioPass, MeshTopology.Triangles, 3, 1);
         AppendMaskBlur(c, othersMask, othersLit);
-        c.SetGlobalTexture("_LedGiStagesMask", othersMask);
-        c.SetGlobalVector("_LedGiStagesMaskParams", new Vector4(1f, 0f, 0f, 0f));
+        c.SetGlobalTexture("_LedGiAreasMask", othersMask);
+        c.SetGlobalVector("_LedGiAreasMaskParams", new Vector4(1f, 0f, 0f, 0f));
     }
 
     private readonly RenderTargetIdentifier[] othersTargets = new RenderTargetIdentifier[2];
@@ -2779,7 +2781,7 @@ public sealed class LedGiStage : MonoBehaviour
         shR = Make3D(PanelSlots);
         shG = Make3D(PanelSlots);
         shB = Make3D(PanelSlots);
-        cmd = new CommandBuffer { name = "LedGiStage" };
+        cmd = new CommandBuffer { name = "LedGiArea" };
         {
             mergedR = Make3D(1);
             mergedG = Make3D(1);

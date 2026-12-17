@@ -12,8 +12,8 @@
 #define LEDGI_MODE_OFF 3             // no LED light
 #define LEDGI_MODE_MASK 7            // per-panel volumes x screen-space shadow mask
 #define LEDGI_MODE_RATIO 8           // one merged volume x screen-space ratio of shadowed to unshadowed light
-#define LEDGI_MAX_PANELS 16          // maximum number of panels (LedGiStage.MaxPanels)
-#define LEDGI_MAX_STAGES 8           // maximum number of stages that light the scene together (LedGiStage.MaxStages)
+#define LEDGI_MAX_PANELS 16          // maximum number of panels (LedGiArea.MaxPanels)
+#define LEDGI_MAX_AREAS 8           // maximum number of areas that light the scene together (LedGiArea.MaxAreas)
 
 TEXTURE3D(_LedGiShR);
 TEXTURE3D(_LedGiShG);
@@ -111,7 +111,7 @@ float4 _LedGiFlatAxesY[LEDGI_MAX_PANELS];
 // of the voxels behind it, and is used wherever the point is behind one of them. Next to a panel the second volume
 // changes within one cell, so there the read position is moved away from the panel's plane until every voxel it
 // touches lies on the point's own side: the cut is then exactly at the panel, and the other panels' light is kept.
-// With voxels denser near the panels (LedGiStage.VoxelLayout) the voxels at a panel are small, so the read position is
+// With voxels denser near the panels (LedGiArea.VoxelLayout) the voxels at a panel are small, so the read position is
 // moved by less.
 
 // True when the point is behind one of the panels that cast no shadows.
@@ -476,7 +476,7 @@ TEXTURE3D(_LedGiBarShG);
 TEXTURE3D(_LedGiBarShB);
 float4 _LedGiBarVolMin;      // xyz: minimum corner of the bar volume
 float4 _LedGiBarVolInvSize;  // xyz: 1 / size
-float4 _LedGiBarParams;      // x: 1 while a bar volume is active, y: offset along the normal, z: 1 when it uses the stage's voxel positions (LedGiWarp)
+float4 _LedGiBarParams;      // x: 1 while a bar volume is active, y: offset along the normal, z: 1 when it uses the area's voxel positions (LedGiWarp)
 
 LedGiLight LedGiSampleBars(float3 positionWS, float3 N, float3 R, float perceptualRoughness)
 {
@@ -494,80 +494,80 @@ LedGiLight LedGiSampleBars(float3 positionWS, float3 N, float3 R, float perceptu
     return o;
 }
 
-// ---- Several stages at once (LedGiStages) ----
-// Everything above is the main stage. The light of every other stage comes from one shared 3D texture, where each has two
-// blocks: its light in front of its panels, and the light behind them. Each stage, the main one included, lights what lies
+// ---- Several areas at once (LedGiAreas) ----
+// Everything above is the main area. The light of every other area comes from one shared 3D texture, where each has two
+// blocks: its light in front of its panels, and the light behind them. Each area, the main one included, lights what lies
 // inside its volume; where volumes overlap (a passage between two rooms) each can fade out over some distance.
-// Entry 0 of the arrays is the main stage.
-float4 _LedGiStagesParams;                        // x: number of stages (0: one stage or none, whose light is not cut: nothing below is used), yzw: 1 / size of the shared texture
-float4 _LedGiStagesBoxMin[LEDGI_MAX_STAGES];      // xyz: minimum corner of the volume, w: offset along the normal
-float4 _LedGiStagesBoxMax[LEDGI_MAX_STAGES];      // xyz: maximum corner, w: 1 to read with the smooth filter
-float4 _LedGiStagesFadeMin[LEDGI_MAX_STAGES];     // xyz: 1 / distance over which the light fades at the lower faces, w: number of flat panels
-float4 _LedGiStagesFadeMax[LEDGI_MAX_STAGES];     // xyz: the same for the upper faces
-float4 _LedGiStagesSize[LEDGI_MAX_STAGES];        // xyz: number of voxels, w: 1 when the voxels are denser near the panels
-float4 _LedGiStagesFront[LEDGI_MAX_STAGES];       // xyz: first voxel of each block
-float4 _LedGiStagesBehind[LEDGI_MAX_STAGES];
-#define LEDGI_STAGES_PANELS (LEDGI_MAX_STAGES * LEDGI_MAX_PANELS)
-// The flat panels of each stage, LEDGI_MAX_PANELS entries per stage. They hold the same as _LedGiFlatPlanes and so on.
-// _LedGiStagesMargins.y: 1 when the panel casts shadows (then the mask below cuts its light behind it).
-float4 _LedGiStagesPlanes[LEDGI_STAGES_PANELS];
-float4 _LedGiStagesOrigins[LEDGI_STAGES_PANELS];
-float4 _LedGiStagesAxesX[LEDGI_STAGES_PANELS];
-float4 _LedGiStagesAxesY[LEDGI_STAGES_PANELS];
-float4 _LedGiStagesMargins[LEDGI_STAGES_PANELS];
-TEXTURE3D(_LedGiStagesShR);
-TEXTURE3D(_LedGiStagesShG);
-TEXTURE3D(_LedGiStagesShB);
-TEXTURE2D(_LedGiStagesWarp);                      // one row per stage: the same as _LedGiWarp
-// rgb: (light with shadows) / (light without) of all the stages but the main one together, a: forward distance (m).
+// Entry 0 of the arrays is the main area.
+float4 _LedGiAreasParams;                        // x: number of areas (0: one area or none, whose light is not cut: nothing below is used), yzw: 1 / size of the shared texture
+float4 _LedGiAreasBoxMin[LEDGI_MAX_AREAS];      // xyz: minimum corner of the volume, w: offset along the normal
+float4 _LedGiAreasBoxMax[LEDGI_MAX_AREAS];      // xyz: maximum corner, w: 1 to read with the smooth filter
+float4 _LedGiAreasFadeMin[LEDGI_MAX_AREAS];     // xyz: 1 / distance over which the light fades at the lower faces, w: number of flat panels
+float4 _LedGiAreasFadeMax[LEDGI_MAX_AREAS];     // xyz: the same for the upper faces
+float4 _LedGiAreasSize[LEDGI_MAX_AREAS];        // xyz: number of voxels, w: 1 when the voxels are denser near the panels
+float4 _LedGiAreasFront[LEDGI_MAX_AREAS];       // xyz: first voxel of each block
+float4 _LedGiAreasBehind[LEDGI_MAX_AREAS];
+#define LEDGI_AREAS_PANELS (LEDGI_MAX_AREAS * LEDGI_MAX_PANELS)
+// The flat panels of each area, LEDGI_MAX_PANELS entries per area. They hold the same as _LedGiFlatPlanes and so on.
+// _LedGiAreasMargins.y: 1 when the panel casts shadows (then the mask below cuts its light behind it).
+float4 _LedGiAreasPlanes[LEDGI_AREAS_PANELS];
+float4 _LedGiAreasOrigins[LEDGI_AREAS_PANELS];
+float4 _LedGiAreasAxesX[LEDGI_AREAS_PANELS];
+float4 _LedGiAreasAxesY[LEDGI_AREAS_PANELS];
+float4 _LedGiAreasMargins[LEDGI_AREAS_PANELS];
+TEXTURE3D(_LedGiAreasShR);
+TEXTURE3D(_LedGiAreasShG);
+TEXTURE3D(_LedGiAreasShB);
+TEXTURE2D(_LedGiAreasWarp);                      // one row per area: the same as _LedGiWarp
+// rgb: (light with shadows) / (light without) of all the areas but the main one together, a: forward distance (m).
 // As large as _LedGiShadowMask.
-TEXTURE2D(_LedGiStagesMask);
-float4 _LedGiStagesMaskParams;                    // x: 1 while that mask is there (0: none of those stages casts shadows into the view)
+TEXTURE2D(_LedGiAreasMask);
+float4 _LedGiAreasMaskParams;                    // x: 1 while that mask is there (0: none of those areas casts shadows into the view)
 
-// Share of a stage's light at a surface: 1 inside its volume, 0 outside. The point is moved off the surface first, so a
+// Share of an area's light at a surface: 1 inside its volume, 0 outside. The point is moved off the surface first, so a
 // wall on the face between two volumes belongs to the one it faces, and the walls just outside the volume are lit too.
-float LedGiStageWeight(int stage, float3 positionWS, float3 N)
+float LedGiAreaWeight(int area, float3 positionWS, float3 N)
 {
     const float lift = 0.05, slack = 0.0002; // the slack is for the rounding along the edges of a room
     float3 p = positionWS + N * lift;
-    float3 lo = p - _LedGiStagesBoxMin[stage].xyz + slack;
-    float3 hi = _LedGiStagesBoxMax[stage].xyz - p + slack;
-    float3 w = saturate(lo * _LedGiStagesFadeMin[stage].xyz) * saturate(hi * _LedGiStagesFadeMax[stage].xyz);
+    float3 lo = p - _LedGiAreasBoxMin[area].xyz + slack;
+    float3 hi = _LedGiAreasBoxMax[area].xyz - p + slack;
+    float3 w = saturate(lo * _LedGiAreasFadeMin[area].xyz) * saturate(hi * _LedGiAreasFadeMax[area].xyz);
     return w.x * w.y * w.z;
 }
 
-// True when the point is behind one of the stage's flat panels. Then the light is read from the block that leaves each
+// True when the point is behind one of the area's flat panels. Then the light is read from the block that leaves each
 // panel out of the voxels behind it. offset and keep: see LedGiFlatOffset and LedGiFlatFront.
-bool LedGiStageBehind(int stage, float3 positionWS, out float3 offset, out float keep)
+bool LedGiAreaBehind(int area, float3 positionWS, out float3 offset, out float keep)
 {
     offset = 0.0;
     keep = 1.0;
-    int first = stage * LEDGI_MAX_PANELS;
-    int end = first + min((int)_LedGiStagesFadeMin[stage].w, LEDGI_MAX_PANELS);
+    int first = area * LEDGI_MAX_PANELS;
+    int end = first + min((int)_LedGiAreasFadeMin[area].w, LEDGI_MAX_PANELS);
     bool behind = false;
     [loop]
     for (int k = first; k < end; k++)
-        behind = behind || dot(_LedGiStagesPlanes[k].xyz, positionWS) + _LedGiStagesPlanes[k].w < 0.0;
+        behind = behind || dot(_LedGiAreasPlanes[k].xyz, positionWS) + _LedGiAreasPlanes[k].w < 0.0;
     [branch]
     if (behind)
     {
-        float3 nearest = clamp(positionWS, _LedGiStagesBoxMin[stage].xyz, _LedGiStagesBoxMax[stage].xyz);
+        float3 nearest = clamp(positionWS, _LedGiAreasBoxMin[area].xyz, _LedGiAreasBoxMax[area].xyz);
         [loop]
         for (int i = first; i < end; i++)
         {
-            float4 plane = _LedGiStagesPlanes[i];
+            float4 plane = _LedGiAreasPlanes[i];
             float d = dot(plane.xyz, positionWS) + plane.w;
-            bool masked = _LedGiStagesMargins[i].y > 0.5 && _LedGiStagesMaskParams.x > 0.5;
+            bool masked = _LedGiAreasMargins[i].y > 0.5 && _LedGiAreasMaskParams.x > 0.5;
             if (!masked && dot(plane.xyz, nearest) + plane.w >= 0.0)
                 keep *= 1.0 - saturate(-d * 50.0);
-            float depth = _LedGiStagesOrigins[i].w;
+            float depth = _LedGiAreasOrigins[i].w;
             if (abs(d) < depth)
             {
-                float3 r = positionWS - _LedGiStagesOrigins[i].xyz;
-                float u = dot(r, _LedGiStagesAxesX[i].xyz);
-                float v = dot(r, _LedGiStagesAxesY[i].xyz);
-                float outside = max(max(-u, u - _LedGiStagesAxesX[i].w), max(-v, v - _LedGiStagesAxesY[i].w));
-                float inside = saturate(2.0 - outside / max(_LedGiStagesMargins[i].x, 1e-4));
+                float3 r = positionWS - _LedGiAreasOrigins[i].xyz;
+                float u = dot(r, _LedGiAreasAxesX[i].xyz);
+                float v = dot(r, _LedGiAreasAxesY[i].xyz);
+                float outside = max(max(-u, u - _LedGiAreasAxesX[i].w), max(-v, v - _LedGiAreasAxesY[i].w));
+                float inside = saturate(2.0 - outside / max(_LedGiAreasMargins[i].x, 1e-4));
                 offset += plane.xyz * ((d < 0.0 ? -1.0 : 1.0) * (depth - abs(d)) * inside);
             }
         }
@@ -575,13 +575,13 @@ bool LedGiStageBehind(int stage, float3 positionWS, out float3 offset, out float
     return behind;
 }
 
-float LedGiStageWarpAxis(int stage, float t, int axis)
+float LedGiAreaWarpAxis(int area, float t, int axis)
 {
     float c = saturate(t);
     float s = c * (LEDGI_WARP_KNOTS - 1);
     int i = min((int)s, LEDGI_WARP_KNOTS - 2);
-    float a = LOAD_TEXTURE2D_LOD(_LedGiStagesWarp, int2(i, stage), 0)[axis];
-    float b = LOAD_TEXTURE2D_LOD(_LedGiStagesWarp, int2(i + 1, stage), 0)[axis];
+    float a = LOAD_TEXTURE2D_LOD(_LedGiAreasWarp, int2(i, area), 0)[axis];
+    float b = LOAD_TEXTURE2D_LOD(_LedGiAreasWarp, int2(i + 1, area), 0)[axis];
     return lerp(a, b, s - i) + (t - c);
 }
 
@@ -589,7 +589,7 @@ float LedGiStageWarpAxis(int stage, float t, int axis)
 // t: position in voxels. Linear, or the cubic filter of LedGiSampleVolumeSmooth.
 void LedGiReadBlock(float3 t, float3 size, float3 first, bool cubic, out float4 shR, out float4 shG, out float4 shB)
 {
-    float3 scale = _LedGiStagesParams.yzw;
+    float3 scale = _LedGiAreasParams.yzw;
     shR = 0.0;
     shG = 0.0;
     shB = 0.0;
@@ -612,68 +612,68 @@ void LedGiReadBlock(float3 t, float3 size, float3 first, bool cubic, out float4 
             float3 w = float3(hi.x ? g1.x : g0.x, hi.y ? g1.y : g0.y, hi.z ? g1.z : g0.z);
             float3 c = float3(hi.x ? h1.x : h0.x, hi.y ? h1.y : h0.y, hi.z ? h1.z : h0.z);
             float weight = w.x * w.y * w.z;
-            shR += weight * SAMPLE_TEXTURE3D_LOD(_LedGiStagesShR, ledgi_linear_clamp_sampler, c, 0);
-            shG += weight * SAMPLE_TEXTURE3D_LOD(_LedGiStagesShG, ledgi_linear_clamp_sampler, c, 0);
-            shB += weight * SAMPLE_TEXTURE3D_LOD(_LedGiStagesShB, ledgi_linear_clamp_sampler, c, 0);
+            shR += weight * SAMPLE_TEXTURE3D_LOD(_LedGiAreasShR, ledgi_linear_clamp_sampler, c, 0);
+            shG += weight * SAMPLE_TEXTURE3D_LOD(_LedGiAreasShG, ledgi_linear_clamp_sampler, c, 0);
+            shB += weight * SAMPLE_TEXTURE3D_LOD(_LedGiAreasShB, ledgi_linear_clamp_sampler, c, 0);
         }
     }
     else
     {
         float3 c = (first + clamp(t, 0.5, size - 0.5)) * scale;
-        shR = SAMPLE_TEXTURE3D_LOD(_LedGiStagesShR, ledgi_linear_clamp_sampler, c, 0);
-        shG = SAMPLE_TEXTURE3D_LOD(_LedGiStagesShG, ledgi_linear_clamp_sampler, c, 0);
-        shB = SAMPLE_TEXTURE3D_LOD(_LedGiStagesShB, ledgi_linear_clamp_sampler, c, 0);
+        shR = SAMPLE_TEXTURE3D_LOD(_LedGiAreasShR, ledgi_linear_clamp_sampler, c, 0);
+        shG = SAMPLE_TEXTURE3D_LOD(_LedGiAreasShG, ledgi_linear_clamp_sampler, c, 0);
+        shB = SAMPLE_TEXTURE3D_LOD(_LedGiAreasShB, ledgi_linear_clamp_sampler, c, 0);
     }
 }
 
-// What the shared texture holds of one stage at a surface. behind, keep: see LedGiStageBehind.
-void LedGiReadStage(int s, float3 positionWS, float3 N, out float4 shR, out float4 shG, out float4 shB, out bool behind, out float keep)
+// What the shared texture holds of one area at a surface. behind, keep: see LedGiAreaBehind.
+void LedGiReadArea(int s, float3 positionWS, float3 N, out float4 shR, out float4 shG, out float4 shB, out bool behind, out float keep)
 {
     float3 offset;
-    behind = LedGiStageBehind(s, positionWS, offset, keep);
-    float3 boxMin = _LedGiStagesBoxMin[s].xyz;
-    float3 t = (positionWS + offset + N * _LedGiStagesBoxMin[s].w - boxMin) / (_LedGiStagesBoxMax[s].xyz - boxMin);
+    behind = LedGiAreaBehind(s, positionWS, offset, keep);
+    float3 boxMin = _LedGiAreasBoxMin[s].xyz;
+    float3 t = (positionWS + offset + N * _LedGiAreasBoxMin[s].w - boxMin) / (_LedGiAreasBoxMax[s].xyz - boxMin);
     [branch]
-    if (_LedGiStagesSize[s].w > 0.5)
-        t = float3(LedGiStageWarpAxis(s, t.x, 0), LedGiStageWarpAxis(s, t.y, 1), LedGiStageWarpAxis(s, t.z, 2));
-    float3 size = _LedGiStagesSize[s].xyz;
-    float3 first = behind ? _LedGiStagesBehind[s].xyz : _LedGiStagesFront[s].xyz;
+    if (_LedGiAreasSize[s].w > 0.5)
+        t = float3(LedGiAreaWarpAxis(s, t.x, 0), LedGiAreaWarpAxis(s, t.y, 1), LedGiAreaWarpAxis(s, t.z, 2));
+    float3 size = _LedGiAreasSize[s].xyz;
+    float3 first = behind ? _LedGiAreasBehind[s].xyz : _LedGiAreasFront[s].xyz;
     // behind a panel the cubic filter would reach across the panel's plane
-    LedGiReadBlock(t * size, size, first, _LedGiStagesBoxMax[s].w > 0.5 && !behind, shR, shG, shB);
+    LedGiReadBlock(t * size, size, first, _LedGiAreasBoxMax[s].w > 0.5 && !behind, shR, shG, shB);
 }
 
-// The light of every stage except the main one, with its shadows.
-LedGiLight LedGiSampleOtherStages(float3 positionWS, float3 N, float3 R, float perceptualRoughness)
+// The light of every area except the main one, with its shadows.
+LedGiLight LedGiSampleOtherAreas(float3 positionWS, float3 N, float3 R, float perceptualRoughness)
 {
     LedGiLight o;
     o.diffuse = 0.0;
     o.specular = 0.0;
     float sharpen = LedGiSpecularSharpen(perceptualRoughness);
-    int count = min((int)_LedGiStagesParams.x, LEDGI_MAX_STAGES);
+    int count = min((int)_LedGiAreasParams.x, LEDGI_MAX_AREAS);
     [loop]
     for (int s = 1; s < count; s++)
     {
-        float weight = LedGiStageWeight(s, positionWS, N);
+        float weight = LedGiAreaWeight(s, positionWS, N);
         [branch]
         if (weight > 0.0)
         {
             float4 shR, shG, shB;
             bool behind;
             float keep;
-            LedGiReadStage(s, positionWS, N, shR, shG, shB, behind, keep);
+            LedGiReadArea(s, positionWS, N, shR, shG, shB, behind, keep);
             weight *= keep;
             o.diffuse += weight * float3(LedGiEvalL1(shR, N, 1.0), LedGiEvalL1(shG, N, 1.0), LedGiEvalL1(shB, N, 1.0));
             o.specular += weight * float3(LedGiEvalL1(shR, R, sharpen), LedGiEvalL1(shG, R, sharpen), LedGiEvalL1(shB, R, sharpen));
         }
     }
     [branch]
-    if (_LedGiStagesMaskParams.x > 0.5)
+    if (_LedGiAreasMaskParams.x > 0.5)
     {
         float4 cs = TransformWorldToHClip(positionWS);
         float2 suv = cs.xy / cs.w * 0.5 + 0.5;
         if (_ProjectionParams.x < 0.0)
             suv.y = 1.0 - suv.y;
-        float3 ratio = LedGiSampleMask(TEXTURE2D_ARGS(_LedGiStagesMask, ledgi_shadow_point_clamp_sampler), suv, cs.w);
+        float3 ratio = LedGiSampleMask(TEXTURE2D_ARGS(_LedGiAreasMask, ledgi_shadow_point_clamp_sampler), suv, cs.w);
         o.diffuse *= ratio;
         o.specular *= ratio;
     }
@@ -681,7 +681,7 @@ LedGiLight LedGiSampleOtherStages(float3 positionWS, float3 N, float3 R, float p
 }
 
 // The LED light at a surface point, with its shadows: the panels, read the way the receiver mode says, plus the LED bars
-// and, when several stages are active, the light of the others.
+// and, when several areas are active, the light of the others.
 // For a shader with a BRDF of its own. N is the normal, R the view direction reflected about it (both world space);
 // pass (int)_LedGiParams.z as the mode. LedGiShade below is this light with the BRDF of URP Lit.
 LedGiLight LedGiSampleLight(float3 positionWS, float3 N, float3 R, float perceptualRoughness, int mode)
@@ -692,9 +692,9 @@ LedGiLight LedGiSampleLight(float3 positionWS, float3 N, float3 R, float percept
     if (mode == LEDGI_MODE_OFF)
         return l;
 
-    // With several stages the light of the main one, too, ends at the faces of its volume (or with one that asks for it).
-    bool several = _LedGiStagesParams.x > 0.5;
-    float weight = several ? LedGiStageWeight(0, positionWS, N) : 1.0;
+    // With several areas the light of the main one, too, ends at the faces of its volume (or with one that asks for it).
+    bool several = _LedGiAreasParams.x > 0.5;
+    float weight = several ? LedGiAreaWeight(0, positionWS, N) : 1.0;
     [branch]
     if (weight > 0.0)
     {
@@ -715,7 +715,7 @@ LedGiLight LedGiSampleLight(float3 positionWS, float3 N, float3 R, float percept
     [branch]
     if (several)
     {
-        LedGiLight others = LedGiSampleOtherStages(positionWS, N, R, perceptualRoughness);
+        LedGiLight others = LedGiSampleOtherAreas(positionWS, N, R, perceptualRoughness);
         l.diffuse = l.diffuse * weight + others.diffuse;
         l.specular = l.specular * weight + others.specular;
     }

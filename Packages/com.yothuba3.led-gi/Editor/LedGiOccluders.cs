@@ -8,8 +8,8 @@ using UnityEngine;
 using UnityEngine.SceneManagement;
 
 /// <summary>
-/// The static objects of a stage's scene as geometry that rays can hit, for baking their shadows into the weights
-/// (LedGiStage.Panel.bakeStatic). The meshes are put into a physics scene of their own, so the objects need no colliders
+/// The static objects of an area's scene as geometry that rays can hit, for baking their shadows into the weights
+/// (LedGiArea.Panel.bakeStatic). The meshes are put into a physics scene of their own, so the objects need no colliders
 /// and the colliders of the scene play no part. Dispose it after the bake.
 /// </summary>
 public sealed class LedGiOccluders : IDisposable
@@ -26,18 +26,18 @@ public sealed class LedGiOccluders : IDisposable
     private readonly List<Mesh> copies = new List<Mesh>();
 
     /// <summary>
-    /// The static objects of the stage's scene: enabled mesh renderers marked Contribute GI (part of the Static checkbox)
+    /// The static objects of the area's scene: enabled mesh renderers marked Contribute GI (part of the Static checkbox)
     /// whose Cast Shadows is not Off. The panels are not among them.
     /// </summary>
-    public static List<Renderer> Collect(LedGiStage stage)
+    public static List<Renderer> Collect(LedGiArea area)
     {
         var result = new List<Renderer>();
         foreach (MeshRenderer r in UnityEngine.Object.FindObjectsByType<MeshRenderer>(FindObjectsSortMode.None))
         {
-            if (!r.enabled || r.gameObject.scene != stage.gameObject.scene
+            if (!r.enabled || r.gameObject.scene != area.gameObject.scene
                 || r.shadowCastingMode == UnityEngine.Rendering.ShadowCastingMode.Off
                 || (GameObjectUtility.GetStaticEditorFlags(r.gameObject) & StaticEditorFlags.ContributeGI) == 0
-                || stage.panels.Exists(p => p.renderer == r) || MeshOf(r) == null)
+                || area.panels.Exists(p => p.renderer == r) || MeshOf(r) == null)
                 continue;
             result.Add(r);
         }
@@ -59,9 +59,9 @@ public sealed class LedGiOccluders : IDisposable
         return sum != 0 ? sum : 1;
     }
 
-    public LedGiOccluders(LedGiStage stage)
+    public LedGiOccluders(LedGiArea area)
     {
-        renderers = Collect(stage);
+        renderers = Collect(area);
         scene = EditorSceneManager.NewPreviewScene();
         physics = scene.GetPhysicsScene();
         var lower = new HashSet<Renderer>(); // the lower levels of detail: not seen together with the first one
@@ -78,9 +78,9 @@ public sealed class LedGiOccluders : IDisposable
             if (!lower.Contains(r))
                 Add(r, ObjectLayer);
         }
-        for (int i = 0; i < stage.panels.Count && i < LedGiStage.MaxPanels; i++)
+        for (int i = 0; i < area.panels.Count && i < LedGiArea.MaxPanels; i++)
         {
-            Renderer r = stage.panels[i].renderer; // none for a group: its LEDs block light if they are static
+            Renderer r = area.panels[i].renderer; // none for a group: its LEDs block light if they are static
             if (r != null && r.enabled && r.gameObject.activeInHierarchy && MeshOf(r) != null)
                 Add(r, FirstPanelLayer + i);
         }
@@ -153,10 +153,10 @@ public sealed class LedGiOccluders : IDisposable
     /// What blocks the light of a panel: the static objects, and the other panels if the panel has no shadow map
     /// (with one, the shaders already let the other panels block it).
     /// </summary>
-    public QueryParameters PanelQuery(LedGiStage stage, int panel)
+    public QueryParameters PanelQuery(LedGiArea area, int panel)
     {
         int mask = 1 << ObjectLayer;
-        for (int i = 0; i < stage.panels.Count && i < LedGiStage.MaxPanels && !stage.panels[panel].CastsShadows; i++)
+        for (int i = 0; i < area.panels.Count && i < LedGiArea.MaxPanels && !area.panels[panel].CastsShadows; i++)
             mask |= i != panel ? 1 << (FirstPanelLayer + i) : 0;
         return Query(mask);
     }

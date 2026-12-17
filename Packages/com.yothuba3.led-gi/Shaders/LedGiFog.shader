@@ -2,8 +2,8 @@ Shader "Hidden/LedGi/Fog"
 {
     // Screen-space passes of the LED panel GI sample: the shadow mask / shadow ratio and their blur, and the pass that adds
     // the fog. The fog itself is computed on a froxel grid by LedGi.compute; here it is only read once per pixel.
-    // Pass order (LedGiStage and LedGiFogPass use these indices): 0 Blur, 1 Mask, 2 Ratio, 3 FroxelComposite,
-    // 4 SpotBeam, 5 BeamRatio, 6 BeamRatioResolve, 7 StageLight, 8 StageRatio.
+    // Pass order (LedGiArea and LedGiFogPass use these indices): 0 Blur, 1 Mask, 2 Ratio, 3 FroxelComposite,
+    // 4 SpotBeam, 5 BeamRatio, 6 BeamRatioResolve, 7 OthersLight, 8 OthersRatio.
     SubShader
     {
         Cull Off ZWrite Off ZTest Always
@@ -160,28 +160,28 @@ Shader "Hidden/LedGi/Fog"
             return float4(ratio, sceneDistance);
         }
 
-        // Several stages: the light of one stage that is not the main one, with and without its shadows. Drawn once for
-        // each such stage, with that stage's volumes and shadow maps in place of the main one's, and added up.
-        // Behind a panel the surfaces read light that is cut there voxel by voxel (LedGiSampleOtherStages). Where the
+        // Several areas: the light of one area that is not the main one, with and without its shadows. Drawn once for
+        // each such area, with that area's volumes and shadow maps in place of the main one's, and added up.
+        // Behind a panel the surfaces read light that is cut there voxel by voxel (LedGiSampleOtherAreas). Where the
         // volume has no voxel behind the panel, some of it is left: what they read beyond the light that should arrive
         // counts as light without shadows only, so the ratio takes it away.
-        float _LedGiStagesIndex; // which stage (its place in the _LedGiStages arrays)
-        struct StageLight
+        float _LedGiAreasIndex; // which area (its place in the _LedGiAreas arrays)
+        struct OthersLight
         {
             float4 lit  : SV_Target0;
             float4 full : SV_Target1;
         };
 
-        StageLight FragStageLight(FogVaryings i)
+        OthersLight FragOthersLight(FogVaryings i)
         {
-            StageLight o;
+            OthersLight o;
             o.lit = 0.0;
             o.full = 0.0;
             float sceneDistance;
             float3 p, n;
             bool hit = MaskSurface(i.uv, p, n, sceneDistance);
-            int stage = (int)(_LedGiStagesIndex + 0.5);
-            float weight = LedGiStageWeight(stage, p, n);
+            int area = (int)(_LedGiAreasIndex + 0.5);
+            float weight = LedGiAreaWeight(area, p, n);
             [branch]
             if (hit && weight > 0.0)
             {
@@ -224,7 +224,7 @@ Shader "Hidden/LedGi/Fog"
                     float4 shR, shG, shB;
                     bool behind;
                     float keep;
-                    LedGiReadStage(stage, p, n, shR, shG, shB, behind, keep);
+                    LedGiReadArea(area, p, n, shR, shG, shB, behind, keep);
                     full = max(full, MaskLight(shR, shG, shB, n));
                 }
                 o.lit = float4(lit * weight, 0.0);
@@ -233,15 +233,15 @@ Shader "Hidden/LedGi/Fog"
             return o;
         }
 
-        TEXTURE2D(_LedGiStagesLit);
-        TEXTURE2D(_LedGiStagesFull);
+        TEXTURE2D(_LedGiAreasLit);
+        TEXTURE2D(_LedGiAreasFull);
 
-        float4 FragStageRatio(FogVaryings i) : SV_Target
+        float4 FragOthersRatio(FogVaryings i) : SV_Target
         {
             float2 uv = (floor(i.uv * _LedGiMaskDepthSize.xy) + 0.5) * _LedGiMaskDepthSize.zw;
             float sceneDistance = SAMPLE_TEXTURE2D_LOD(_LedGiFogDepth, ledgi_fog_point_clamp_sampler, uv, 0).r;
-            float3 lit = SAMPLE_TEXTURE2D_LOD(_LedGiStagesLit, ledgi_fog_point_clamp_sampler, i.uv, 0).rgb;
-            float3 full = SAMPLE_TEXTURE2D_LOD(_LedGiStagesFull, ledgi_fog_point_clamp_sampler, i.uv, 0).rgb;
+            float3 lit = SAMPLE_TEXTURE2D_LOD(_LedGiAreasLit, ledgi_fog_point_clamp_sampler, i.uv, 0).rgb;
+            float3 full = SAMPLE_TEXTURE2D_LOD(_LedGiAreasFull, ledgi_fog_point_clamp_sampler, i.uv, 0).rgb;
             return float4(saturate((lit + 1e-6) / (full + 1e-6)), sceneDistance > 1e4 ? LEDGI_FAR_DISTANCE : sceneDistance);
         }
 
@@ -294,7 +294,7 @@ Shader "Hidden/LedGi/Fog"
         //                and the pattern stays clean where a ray march would need many steps to resolve it.
         //   Shadows    : only the lit fraction of each ray. It is counted at reduced resolution (BeamRatio pass, from the
         //                shadow maps URP has already drawn for the lights) and multiplied in here.
-        #define LEDGI_BEAM_MAX 128        // LedGiStage.MaxFogLights
+        #define LEDGI_BEAM_MAX 128        // LedGiArea.MaxFogLights
         #define LEDGI_BEAM_SEGMENTS 24    // sides of the cone
         #define LEDGI_BEAM_PARTS 6        // parts a ray is cut into (SpotBeam pass)
         #define LEDGI_BEAM_RATIO_STEPS 8 // positions on a ray where the shadow is tested (BeamRatio pass)
@@ -785,15 +785,15 @@ Shader "Hidden/LedGi/Fog"
             #pragma vertex FogVert
             #pragma fragment FragBeamRatioResolve
             ENDHLSL }
-        Pass { Name "StageLight" Blend One One HLSLPROGRAM
+        Pass { Name "OthersLight" Blend One One HLSLPROGRAM
             #pragma target 4.5
             #pragma vertex FogVert
-            #pragma fragment FragStageLight
+            #pragma fragment FragOthersLight
             ENDHLSL }
-        Pass { Name "StageRatio" HLSLPROGRAM
+        Pass { Name "OthersRatio" HLSLPROGRAM
             #pragma target 4.5
             #pragma vertex FogVert
-            #pragma fragment FragStageRatio
+            #pragma fragment FragOthersRatio
             ENDHLSL }
     }
 }

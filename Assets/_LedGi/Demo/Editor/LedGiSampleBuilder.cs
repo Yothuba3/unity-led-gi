@@ -91,27 +91,27 @@ public static class LedGiSampleBuilder
         Primitive("Sphere (Shader Graph)", PrimitiveType.Sphere, new Vector3(3.4f, 0.5f, 0.3f), Vector3.zero, Vector3.one, graphLit);
         Primitive("Capsule (Shader Graph)", PrimitiveType.Capsule, new Vector3(-3.6f, 1f, -0.8f), Vector3.zero, Vector3.one, graphLit);
 
-        // The panels: a stage image, the test pattern, and a tiled image from a material.
+        // The panels: an image set on the area, the test pattern, and a tiled image from a material.
         GameObject wall = Primitive("LED Wall (image)", PrimitiveType.Quad, new Vector3(0f, 1.9f, 3.2f), Vector3.zero, new Vector3(6f, 3.375f, 1f), led);
         GameObject side = Primitive("LED Side Panel (test pattern)", PrimitiveType.Quad, new Vector3(-4.7f, 1.3f, 1.2f), new Vector3(0f, -62f, 0f), new Vector3(2f, 2f, 1f), led);
 
         GameObject tiled = Primitive("LED Small Panel (material image, tiling 2 x 1)", PrimitiveType.Quad,
             new Vector3(0.6f, 0.4f, -2f), new Vector3(60f, 0f, 0f), new Vector3(1.4f, 0.7875f, 1f), tiledLed);
 
-        var stageObject = new GameObject("LED Stage");
-        LedGiStage stage = ObjectFactory.AddComponent<LedGiStage>(stageObject); // a new stage: compute shader, volume, Panels Follow Renderers
-        stage.panels.Add(new LedGiStage.Panel { renderer = wall.GetComponent<MeshRenderer>(), image = image });
-        stage.panels.Add(new LedGiStage.Panel { renderer = side.GetComponent<MeshRenderer>(), shadowResolution = 1024 });
-        stage.panels.Add(new LedGiStage.Panel { renderer = tiled.GetComponent<MeshRenderer>(), shadowResolution = 1024 });
-        stage.patternMode = 5;
-        stage.patternTime = 5.2f;
-        stage.intensity = 6f;
-        stage.fog = true;
-        stage.fogDensity = 0.008f;
-        stage.FitPanelsToMeshes();
-        stage.Rebuild();
-        stage.UpdateNow();
-        EditorUtility.SetDirty(stage);
+        var areaObject = new GameObject("LED Area");
+        LedGiArea area = ObjectFactory.AddComponent<LedGiArea>(areaObject); // a new area: compute shader, volume, Panels Follow Renderers
+        area.panels.Add(new LedGiArea.Panel { renderer = wall.GetComponent<MeshRenderer>(), image = image });
+        area.panels.Add(new LedGiArea.Panel { renderer = side.GetComponent<MeshRenderer>(), shadowResolution = 1024 });
+        area.panels.Add(new LedGiArea.Panel { renderer = tiled.GetComponent<MeshRenderer>(), shadowResolution = 1024 });
+        area.patternMode = 5;
+        area.patternTime = 5.2f;
+        area.intensity = 6f;
+        area.fog = true;
+        area.fogDensity = 0.008f;
+        area.FitPanelsToMeshes();
+        area.Rebuild();
+        area.UpdateNow();
+        EditorUtility.SetDirty(area);
 
         EditorSceneManager.SaveScene(scene, ScenePath);
         AssetDatabase.SaveAssets();

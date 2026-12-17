@@ -4,7 +4,7 @@ using UnityEngine;
 using UnityEngine.Rendering;
 
 /// <summary>
-/// Many LED surfaces that light the scene as one panel of a LedGiStage: a wall of separate modules, a gallery of screens,
+/// Many LED surfaces that light the scene as one panel of a LedGiArea: a wall of separate modules, a gallery of screens,
 /// signs of any shape. Each LED keeps its own renderer and its own material. The group gives each a few tiles of the
 /// panel's image, by its size, and draws the LED's image into them every frame. The LEDs hold their places relative to the
 /// group: either the group stays where it is (its light can then hold the baked shadows of static objects), or it moves
@@ -58,9 +58,9 @@ public sealed class LedGiPanelGroup : MonoBehaviour
         public float lost;
     }
 
-    [Tooltip("The stage the group lights the scene with. The group is one of its panels.")]
-    public LedGiStage stage;
-    [Tooltip("The group moves as one rigid object (with its LEDs as children), and its light follows. A moving group casts no shadows. Needs the stage's Setup > Panels Follow Renderers.\n\nOff: the group stays where it is, and the shadows of static objects are baked into its light (re-bake the stage's weights).")]
+    [Tooltip("The area the group lights the scene with. The group is one of its panels.")]
+    public LedGiArea area;
+    [Tooltip("The group moves as one rigid object (with its LEDs as children), and its light follows. A moving group casts no shadows. Needs the area's Setup > Panels Follow Renderers.\n\nOff: the group stays where it is, and the shadows of static objects are baked into its light (re-bake the area's weights).")]
     public bool moves;
     [Tooltip("The LEDs of the group.")]
     public List<Led> leds = new List<Led>();
@@ -77,45 +77,45 @@ public sealed class LedGiPanelGroup : MonoBehaviour
     /// <summary>Why the LEDs could not be fitted (null or empty: they were).</summary>
     public string Problem => problem;
 
-    /// <summary>The panel of the stage that stands for this group, or null.</summary>
-    public LedGiStage.Panel Panel => stage != null ? stage.panels.Find(p => p.group == this) : null;
+    /// <summary>The panel of the area that stands for this group, or null.</summary>
+    public LedGiArea.Panel Panel => area != null ? area.panels.Find(p => p.group == this) : null;
 
     /// <summary>
-    /// Makes the group a panel of its stage, shares the tiles out again and updates the stage. Call it after changing the
+    /// Makes the group a panel of its area, shares the tiles out again and updates the area. Call it after changing the
     /// group from a script. Returns false when the group cannot light the scene (see Problem).
     /// </summary>
     public bool Apply()
     {
-        if (stage == null)
+        if (area == null)
             return false;
-        LedGiStage.Panel panel = Panel;
+        LedGiArea.Panel panel = Panel;
         if (panel == null)
         {
-            if (stage.panels.Count >= LedGiStage.MaxPanels)
+            if (area.panels.Count >= LedGiArea.MaxPanels)
             {
-                problem = "The stage already has " + LedGiStage.MaxPanels + " panels, the most it can hold.";
+                problem = "The area already has " + LedGiArea.MaxPanels + " panels, the most it can hold.";
                 return false;
             }
-            panel = new LedGiStage.Panel { group = this, grouped = true, castShadows = false, voxelDetail = 0f };
-            stage.panels.Add(panel);
+            panel = new LedGiArea.Panel { group = this, grouped = true, castShadows = false, voxelDetail = 0f };
+            area.panels.Add(panel);
         }
         panel.direct = moves;
         panel.bakeStatic = !moves;
-        stage.FitPanelsToMeshes();
-        if (!stage.FitWeightColumns() && string.IsNullOrEmpty(problem))
-            problem = "The stage has too many tiles and voxels: its weights do not fit into one texture. Lower the stage's Setup > Tiles Per Panel or Resolution.";
-        if (stage.isActiveAndEnabled)
-            stage.Rebuild();
+        area.FitPanelsToMeshes();
+        if (!area.FitWeightColumns() && string.IsNullOrEmpty(problem))
+            problem = "The area has too many tiles and voxels: its weights do not fit into one texture. Lower the area's Setup > Tiles Per Panel or Resolution.";
+        if (area.isActiveAndEnabled)
+            area.Rebuild();
         return string.IsNullOrEmpty(problem);
     }
 
-    /// <summary>Takes the group out of its stage.</summary>
+    /// <summary>Takes the group out of its area.</summary>
     public void Detach()
     {
-        if (stage == null || stage.panels.RemoveAll(p => p.group == this) == 0)
+        if (area == null || area.panels.RemoveAll(p => p.group == this) == 0)
             return;
-        if (stage.isActiveAndEnabled)
-            stage.Rebuild();
+        if (area.isActiveAndEnabled)
+            area.Rebuild();
     }
 
     /// <summary>Adds the renderers below the group that look like LEDs and are not in the list yet. Returns how many.</summary>
@@ -144,7 +144,7 @@ public sealed class LedGiPanelGroup : MonoBehaviour
 #if UNITY_EDITOR
     private void Reset()
     {
-        stage = LedGiStage.StageOf(this);
+        area = LedGiArea.AreaOf(this);
         AddChildren();
     }
 #endif
@@ -158,7 +158,7 @@ public sealed class LedGiPanelGroup : MonoBehaviour
     /// <summary>False when an LED was changed, or moved within the group, since the tiles were shared out.</summary>
     public bool IsFitted()
     {
-        if (stage == null || fitted.Count != leds.Count || fittedTiles != new Vector2Int(stage.tilesX, stage.tilesY))
+        if (area == null || fitted.Count != leds.Count || fittedTiles != new Vector2Int(area.tilesX, area.tilesY))
             return false;
         Matrix4x4 toGroup = transform.worldToLocalMatrix;
         for (int i = 0; i < leds.Count; i++)
@@ -270,9 +270,9 @@ public sealed class LedGiPanelGroup : MonoBehaviour
 
     /// <summary>
     /// Shares the tiles of a panel (tilesX x tilesY, of which the rows up to usableY are drawn) out over the LEDs and
-    /// works out the points they give light from. Called by LedGiStage.FitPanelsToMeshes.
+    /// works out the points they give light from. Called by LedGiArea.FitPanelsToMeshes.
     /// </summary>
-    internal void Fit(LedGiStage.Panel panel, int tilesX, int tilesY, int usableY)
+    internal void Fit(LedGiArea.Panel panel, int tilesX, int tilesY, int usableY)
     {
         int count = tilesX * tilesY * LedGiPanelSamples.PerTile;
         var positions = new Vector3[count];
@@ -296,7 +296,7 @@ public sealed class LedGiPanelGroup : MonoBehaviour
         }
         if (cells.Count > 0 && !Share(surfaces, tilesX, usableY))
         {
-            problem = "The LEDs need more tiles than the " + tilesX * usableY + " of a panel (at least one for each side that gives light). Raise the stage's Setup > Tiles Per Panel, set fewer Tiles by hand, or split the group.";
+            problem = "The LEDs need more tiles than the " + tilesX * usableY + " of a panel (at least one for each side that gives light). Raise the area's Setup > Tiles Per Panel, set fewer Tiles by hand, or split the group.";
             cells.Clear();
         }
 
@@ -350,12 +350,12 @@ public sealed class LedGiPanelGroup : MonoBehaviour
     // Gives every cell its tiles: as many as fit, all LEDs with tiles of about the same size (m).
     private bool Share(Surface[] surfaces, int tilesX, int tilesY)
     {
-        float area = 0f;
+        float total = 0f;
         foreach (Cell cell in cells)
-            area += surfaces[cell.led].width * surfaces[cell.led].height;
+            total += surfaces[cell.led].width * surfaces[cell.led].height;
         var sizes = new Vector2Int[cells.Count];
         var places = new Vector2Int[cells.Count];
-        float tile = Mathf.Sqrt(Mathf.Max(area, 1e-12f) / (tilesX * tilesY));
+        float tile = Mathf.Sqrt(Mathf.Max(total, 1e-12f) / (tilesX * tilesY));
         while (true)
         {
             bool smallest = true;
@@ -462,7 +462,7 @@ public sealed class LedGiPanelGroup : MonoBehaviour
     private static readonly int EmissionColorId = Shader.PropertyToID("_EmissionColor");
 
     /// <summary>Draws the images of the LEDs into the tiles of the panel. block: pixels of the target per tile.</summary>
-    internal void AppendImages(CommandBuffer c, LedGiStage owner, RenderTexture target, int pixelsPerTile, float gain)
+    internal void AppendImages(CommandBuffer c, LedGiArea owner, RenderTexture target, int pixelsPerTile, float gain)
     {
         c.SetRenderTarget(target);
         c.ClearRenderTarget(false, true, Color.clear);
@@ -501,7 +501,7 @@ public sealed class LedGiPanelGroup : MonoBehaviour
             Color color = Color.white;
             if (material != null)
                 MaterialImage(owner, material, led.image != null, ref image, ref st, ref color);
-            if (!LedGiStage.ImageReady(image))
+            if (!LedGiArea.ImageReady(image))
                 continue;
             st = new Vector4(cell.uv.width * st.x, cell.uv.height * st.y, cell.uv.x * st.x + st.z, cell.uv.y * st.y + st.w);
             owner.AppendImage(c, target, image, st, color * brightness, pixels);
@@ -513,9 +513,9 @@ public sealed class LedGiPanelGroup : MonoBehaviour
 
     // What a material shows: its emission if it glows, otherwise its main texture times its main color (a plain color when
     // it has no texture). Values set on the renderer (a property block) come before those of the material.
-    private void MaterialImage(LedGiStage owner, Material material, bool ownImage, ref Texture image, ref Vector4 st, ref Color color)
+    private void MaterialImage(LedGiArea owner, Material material, bool ownImage, ref Texture image, ref Vector4 st, ref Color color)
     {
-        LedGiStage.MainTextureProperty main = owner.MainTextureOf(material);
+        LedGiArea.MainTextureProperty main = owner.MainTextureOf(material);
         if (main.exists)
             st = block.HasVector(main.st) ? block.GetVector(main.st) : Transform(material, main.texture);
         if (ownImage)

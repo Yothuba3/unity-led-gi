@@ -5,15 +5,15 @@ using UnityEngine;
 /// other with hard cuts: a wave, a fly-over from the stage to the back of the hall, the panels standing up one
 /// after the other, and the wave again seen from the back.
 /// Only these panels are lit while it runs, and the bars and the regular lights are dimmed, so the light that
-/// travels with the panels can be seen on its own. The stage needs Panels Follow Renderers.
+/// travels with the panels can be seen on its own. The area needs Panels Follow Renderers.
 /// Everything is restored when play mode ends.
 /// </summary>
-[DefaultExecutionOrder(-10)] // move the panels before LedGiStage updates the volumes and the shadow maps
+[DefaultExecutionOrder(-10)] // move the panels before LedGiArea updates the volumes and the shadow maps
 public sealed class LedGiKineticPanels : MonoBehaviour
 {
-    [Tooltip("Stage the moving panels belong to. Its Panels Follow Renderers must be on.")]
-    public LedGiStage stage;
-    [Tooltip("The moving panels, from left to right. Each must be the renderer of one of the stage's panels.")]
+    [Tooltip("Area the moving panels belong to. Its Panels Follow Renderers must be on.")]
+    public LedGiArea area;
+    [Tooltip("The moving panels, from left to right. Each must be the renderer of one of the area's panels.")]
     public Transform[] panels = new Transform[0];
     [Tooltip("LED bars, dimmed while the panels move (optional).")]
     public LedGiBars bars;
@@ -22,7 +22,7 @@ public sealed class LedGiKineticPanels : MonoBehaviour
     [Tooltip("Camera moved to a new place with every scene (optional). Empty: the camera is left alone.")]
     public Camera shotCamera;
 
-    [Tooltip("Light only the moving panels: every other panel of the stage is dark while this runs.")]
+    [Tooltip("Light only the moving panels: every other panel of the area is dark while this runs.")]
     public bool onlyThesePanels = true;
     [Tooltip("Brightness of the LED bars while this runs, relative to their own intensity.")]
     [Range(0f, 1f)] public float barsBrightness = 0.1f;
@@ -58,13 +58,13 @@ public sealed class LedGiKineticPanels : MonoBehaviour
 
     private void OnEnable()
     {
-        if (stage == null)
+        if (area == null)
             return;
-        startGain = stage.GetPanelGains(startGain);
-        startPattern = stage.patternMode;
-        startPatternTime = stage.patternTime;
-        startAnimate = stage.animate;
-        stage.animate = false; // the pattern time is held in Apply
+        startGain = area.GetPanelGains(startGain);
+        startPattern = area.patternMode;
+        startPatternTime = area.patternTime;
+        startAnimate = area.animate;
+        area.animate = false; // the pattern time is held in Apply
         if (bars != null)
             startBarsIntensity = bars.intensity;
         startLightIntensity = new float[lights.Length];
@@ -92,12 +92,12 @@ public sealed class LedGiKineticPanels : MonoBehaviour
 
     private void OnDisable()
     {
-        if (!saved || stage == null)
+        if (!saved || area == null)
             return;
-        stage.SetPanelGains(startGain);
-        stage.patternMode = startPattern;
-        stage.patternTime = startPatternTime;
-        stage.animate = startAnimate;
+        area.SetPanelGains(startGain);
+        area.patternMode = startPattern;
+        area.patternTime = startPatternTime;
+        area.animate = startAnimate;
         if (bars != null)
             bars.intensity = startBarsIntensity;
         for (int i = 0; i < lights.Length && i < startLightIntensity.Length; i++)
@@ -120,7 +120,7 @@ public sealed class LedGiKineticPanels : MonoBehaviour
 
     private void Update()
     {
-        if (!saved || stage == null)
+        if (!saved || area == null)
             return;
         time += Time.deltaTime * speed;
         Apply(time);
@@ -129,7 +129,7 @@ public sealed class LedGiKineticPanels : MonoBehaviour
     /// <summary>Places the panels, the camera and the brightness for a time of the round (seconds, repeats after Length).</summary>
     public void Apply(float seconds)
     {
-        if (!saved || stage == null)
+        if (!saved || area == null)
             return;
         float t = Mathf.Repeat(seconds, Length);
         int shot = t < 7f ? 0 : (t < 13f ? 1 : (t < 19f ? 2 : 3));
@@ -163,13 +163,13 @@ public sealed class LedGiKineticPanels : MonoBehaviour
             shotCamera.fieldOfView = fov;
         }
 
-        stage.patternMode = pattern;
-        stage.patternTime = patternTime;
+        area.patternMode = pattern;
+        area.patternTime = patternTime;
         if (onlyThesePanels)
         {
-            int count = Mathf.Min(stage.panels.Count, LedGiStage.MaxPanels);
+            int count = Mathf.Min(area.panels.Count, LedGiArea.MaxPanels);
             for (int i = 0; i < count; i++)
-                stage.SetPanelGain(i, IsMoving(stage.panels[i].renderer) ? 1f : 0f);
+                area.SetPanelGain(i, IsMoving(area.panels[i].renderer) ? 1f : 0f);
         }
         if (bars != null)
             bars.intensity = startBarsIntensity * barsBrightness;

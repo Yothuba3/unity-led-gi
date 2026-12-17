@@ -4,7 +4,7 @@ using UnityEngine.Rendering;
 /// <summary>
 /// MEMO, NOT USED. The receiver modes this component drove (one merged volume with occlusion baked into the weights,
 /// and the two comparison modes) were moved to Legacy/LedGiLegacyModes.hlsl, so it no longer lights a scene.
-/// The sample scenes use LedGiStage (receiver modes 7 and 8) instead.
+/// The sample scenes use LedGiArea (receiver modes 7 and 8) instead.
 /// Single-panel version of the LED panel GI sample. Every frame the image is area-averaged into tile colors,
 /// multiplied by baked weights, written to an L1 spherical harmonics volume and passed to shaders as globals.
 /// </summary>

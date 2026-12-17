@@ -9,7 +9,7 @@ using UnityEditor;
 using UnityEngine;
 
 /// <summary>
-/// Weight baking for LedGiStage and LedGiBars. The inspectors call it from their Re-bake Weights buttons; scripts can
+/// Weight baking for LedGiArea and LedGiBars. The inspectors call it from their Re-bake Weights buttons; scripts can
 /// call it after building or changing a scene.
 /// </summary>
 public static class LedGiBaker
@@ -64,48 +64,48 @@ public static class LedGiBaker
         // Where the voxels lie. Null: every voxel has the same size.
         public LedGiVoxelGrid grid;
         // Set: what blocks the light of the panels of ledOcclusion, in place of the colliders of the scene (needs grid and
-        // stage; occlusion is then not read). The other panels are baked without occlusion.
+        // area; occlusion is then not read). The other panels are baked without occlusion.
         public LedGiOccluders occluders;
-        public LedGiStage stage;
+        public LedGiArea area;
         public bool[] ledOcclusion;
     }
 
     /// <summary>
-    /// Re-bakes the weights for the stage's current layout (after moving panels, or changing the resolution or the tile counts).
+    /// Re-bakes the weights for the area's current layout (after moving panels, or changing the resolution or the tile counts).
     /// Overwrites the assigned weights asset in place. When none is assigned, creates one at createPath, or next to the
     /// scene (LedGi_SCENEWeights.asset) when no path is given. The shadows of the static objects are baked into the light
-    /// of the panels with Bake Static (LedGiStage.Panel.bakeStatic).
+    /// of the panels with Bake Static (LedGiArea.Panel.bakeStatic).
     /// </summary>
-    public static string Rebake(LedGiStage stage, string createPath = null)
+    public static string Rebake(LedGiArea area, string createPath = null)
     {
-        if (!stage.FitWeightColumns())
+        if (!area.FitWeightColumns())
             throw new System.InvalidOperationException("The weights do not fit into one texture: lower the tiles per panel or the resolution of the volume.");
-        stage.GetPanelSamples(out Vector3[] samplePositions, out Vector3[] sampleAreas);
+        area.GetPanelSamples(out Vector3[] samplePositions, out Vector3[] sampleAreas);
         var job = new Job
         {
-            volumeMin = stage.volumeMin, volumeSize = stage.volumeSize, volumeResolution = stage.VoxelResolution,
-            tilesX = stage.tilesX, tilesY = stage.tilesY, weightColumns = stage.weightColumns, occlusion = false,
-            ledOrigins = stage.panels.ConvertAll(p => p.origin).ToArray(),
-            ledAxesX = stage.panels.ConvertAll(p => p.axisX).ToArray(),
-            ledAxesY = stage.panels.ConvertAll(p => p.axisY).ToArray(),
-            ledNormals = stage.panels.ConvertAll(p => p.normal).ToArray(),
+            volumeMin = area.volumeMin, volumeSize = area.volumeSize, volumeResolution = area.VoxelResolution,
+            tilesX = area.tilesX, tilesY = area.tilesY, weightColumns = area.weightColumns, occlusion = false,
+            ledOrigins = area.panels.ConvertAll(p => p.origin).ToArray(),
+            ledAxesX = area.panels.ConvertAll(p => p.axisX).ToArray(),
+            ledAxesY = area.panels.ConvertAll(p => p.axisY).ToArray(),
+            ledNormals = area.panels.ConvertAll(p => p.normal).ToArray(),
             samplePositions = samplePositions, sampleAreas = sampleAreas,
-            ledCurved = stage.panels.ConvertAll(p => p.curved).ToArray(),
-            existingWeights = stage.weights != null && AssetDatabase.Contains(stage.weights) ? stage.weights : null,
+            ledCurved = area.panels.ConvertAll(p => p.curved).ToArray(),
+            existingWeights = area.weights != null && AssetDatabase.Contains(area.weights) ? area.weights : null,
             writeGeometricF = false,
             mirrorBehindPanels = true,
-            grid = stage.Grid,
+            grid = area.Grid,
         };
         Physics.SyncTransforms();
         if (job.existingWeights == null && string.IsNullOrEmpty(createPath))
-            createPath = NewAssetPath(stage.gameObject, "LedGi_", "Weights");
+            createPath = NewAssetPath(area.gameObject, "LedGi_", "Weights");
         string info;
         List<Renderer> occluders = null;
-        if (stage.panels.Exists(p => p.bakeStatic))
+        if (area.panels.Exists(p => p.bakeStatic))
         {
-            job.stage = stage;
-            job.ledOcclusion = stage.panels.ConvertAll(p => p.bakeStatic).ToArray();
-            using (job.occluders = new LedGiOccluders(stage))
+            job.area = area;
+            job.ledOcclusion = area.panels.ConvertAll(p => p.bakeStatic).ToArray();
+            using (job.occluders = new LedGiOccluders(area))
             {
                 occluders = job.occluders.renderers;
                 info = Bake(job, createPath) + "\tstaticObjects=" + occluders.Count;
@@ -113,14 +113,14 @@ public static class LedGiBaker
         }
         else
             info = Bake(job, createPath);
-        Undo.RecordObject(stage, "Re-bake LED GI Weights");
-        stage.weights = job.weights;
-        stage.MarkGridBaked();
+        Undo.RecordObject(area, "Re-bake LED GI Weights");
+        area.weights = job.weights;
+        area.MarkGridBaked();
         if (occluders != null)
-            stage.MarkStaticBaked(occluders, LedGiOccluders.Hash(occluders));
-        EditorUtility.SetDirty(stage);
+            area.MarkStaticBaked(occluders, LedGiOccluders.Hash(occluders));
+        EditorUtility.SetDirty(area);
         AssetDatabase.SaveAssets();
-        stage.Rebuild();
+        area.Rebuild();
         return info;
     }
 
@@ -186,7 +186,7 @@ public static class LedGiBaker
         for (int i = 0; i < panels; i++)
         {
             occluded[i] = ownGeometry ? i < vol.ledOcclusion.Length && vol.ledOcclusion[i] : vol.occlusion;
-            queries[i] = ownGeometry ? vol.occluders.PanelQuery(vol.stage, i) : QueryParameters.Default;
+            queries[i] = ownGeometry ? vol.occluders.PanelQuery(vol.area, i) : QueryParameters.Default;
         }
         // Where the rays end: the point itself, or with the occluders slightly in front of it, because a point of a bent
         // panel lies behind the surface (between the corners of its piece), as deep as what the panel is mounted on.
@@ -562,8 +562,8 @@ public static class LedGiBaker
         Vector3 insideMax = min + comp.volumeSize - cell * comp.surfaceInsetCells - Vector3.one * 0.02f;
         const int sub = 4; // sub-samples along one segment
         float radius = comp.barRadius;
-        // Added to a stage whose voxels are denser near the panels: the same voxel positions, so the volumes line up.
-        LedGiVoxelGrid grid = comp.StageGrid();
+        // Added to an area whose voxels are denser near the panels: the same voxel positions, so the volumes line up.
+        LedGiVoxelGrid grid = comp.AreaGrid();
 
         // kind 0: unused (padding of the tile layout), 1: bar segment, 2: screen tile (sampleAxis holds its normal)
         var kind = new byte[tiles];

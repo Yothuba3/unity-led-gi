@@ -2,7 +2,7 @@ using System.Collections.Generic;
 using UnityEditor;
 using UnityEngine;
 
-/// <summary>Inspector of LedGiPanelGroup. Same layout as the LedGiStage inspector (see LedGiInspectorUI).</summary>
+/// <summary>Inspector of LedGiPanelGroup. Same layout as the LedGiArea inspector (see LedGiInspectorUI).</summary>
 [CustomEditor(typeof(LedGiPanelGroup))]
 public sealed class LedGiPanelGroupEditor : Editor
 {
@@ -11,7 +11,7 @@ public sealed class LedGiPanelGroupEditor : Editor
     private static readonly GUIContent ImageLabel = new GUIContent("Image", "Image of the LED. None: the image of its material (its main or emission texture, times its color).");
     private static readonly GUIContent BrightnessLabel = new GUIContent("Brightness", "Brightness of the LED's light (0 to 1).");
     private static readonly GUIContent MaterialLabel = new GUIContent("Material", "Which material of the renderer is the LED surface (for a mesh that holds the casing as well).");
-    private const string ApplyTip = "Read the LEDs again, share the tiles out and update the stage.";
+    private const string ApplyTip = "Read the LEDs again, share the tiles out and update the area.";
 
     private Vector2 scroll;
     private double checkedAt = double.MinValue;
@@ -26,35 +26,35 @@ public sealed class LedGiPanelGroupEditor : Editor
     {
         var group = (LedGiPanelGroup)target;
         serializedObject.Update();
-        LedGiStage stage = group.stage;
-        LedGiStage.Panel panel = group.Panel;
+        LedGiArea area = group.area;
+        LedGiArea.Panel panel = group.Panel;
         bool playing = Application.isPlaying, apply = false, rebake = false;
 
-        bool ready = stage != null && panel != null && stage.Ready && group.isActiveAndEnabled && group.Cells.Count > 0;
-        string reason = stage == null ? "No stage" : panel == null ? "Not part of the stage" : group.leds.Count == 0 ? "No LEDs"
-            : !string.IsNullOrEmpty(group.Problem) ? "Not enough tiles" : !group.isActiveAndEnabled ? "Disabled" : "Stage not running";
+        bool ready = area != null && panel != null && area.Ready && group.isActiveAndEnabled && group.Cells.Count > 0;
+        string reason = area == null ? "No area" : panel == null ? "Not part of the area" : group.leds.Count == 0 ? "No LEDs"
+            : !string.IsNullOrEmpty(group.Problem) ? "Not enough tiles" : !group.isActiveAndEnabled ? "Disabled" : "Area not running";
         LedGiInspectorUI.Title("LED Panel Group", ready, reason);
 
         int used = 0;
         foreach (LedGiPanelGroup.Cell cell in group.Cells)
             used += cell.tiles.width * cell.tiles.height;
         var stats = new List<string> { "<b>LEDs</b>  " + group.leds.Count };
-        if (stage != null)
+        if (area != null)
         {
-            int perPanel = stage.tilesX * stage.tilesY;
-            Vector3Int n = stage.VoxelResolution;
-            stats[0] += "   <b>Tiles</b>  " + used + " of " + perPanel + " (" + stage.tilesX + " x " + stage.tilesY + ", the stage's Tiles Per Panel)";
+            int perPanel = area.tilesX * area.tilesY;
+            Vector3Int n = area.VoxelResolution;
+            stats[0] += "   <b>Tiles</b>  " + used + " of " + perPanel + " (" + area.tilesX + " x " + area.tilesY + ", the area's Tiles Per Panel)";
             stats.Add("<b>Weights</b>  " + LedGiInspectorUI.Megabytes((long)perPanel * n.x * n.y * n.z * 8)
                 + (group.moves ? " (reserved; the light is worked out every frame instead)" : " for this group"));
         }
         LedGiInspectorUI.Stats(stats.ToArray());
 
         // --- what is missing, each with the button that fixes it
-        if (stage == null)
+        if (area == null)
         {
-            if (LedGiInspectorUI.Warning("The group has no stage to light the scene with.", "Find Stage", "Use the Led Gi Stage whose volume the group lies in, or else the first one of the scene."))
+            if (LedGiInspectorUI.Warning("The group has no area to light the scene with.", "Find Area", "Use the Led Gi Area whose volume the group lies in, or else the first one of the scene."))
             {
-                P("stage").objectReferenceValue = LedGiStage.StageOf((LedGiPanelGroup)target);
+                P("area").objectReferenceValue = LedGiArea.AreaOf((LedGiPanelGroup)target);
                 apply = true;
             }
         }
@@ -68,25 +68,25 @@ public sealed class LedGiPanelGroupEditor : Editor
             if (!string.IsNullOrEmpty(group.Problem))
                 LedGiInspectorUI.Warning(group.Problem);
             if (panel == null)
-                apply |= LedGiInspectorUI.Warning("The group is not one of the panels of its stage yet.", "Add To Stage", ApplyTip, !playing);
+                apply |= LedGiInspectorUI.Warning("The group is not one of the panels of its area yet.", "Add To Area", ApplyTip, !playing);
             else if (!isFitted && !playing)
                 apply |= LedGiInspectorUI.Warning("An LED was changed, or moved within the group, since the tiles were shared out.", "Apply", ApplyTip);
-            else if (group.moves && !stage.panelsFollowRenderers)
+            else if (group.moves && !area.panelsFollowRenderers)
             {
-                if (LedGiInspectorUI.Warning("The light follows the group only with the stage's Panels Follow Renderers on.", "Turn On",
-                    "Turn on Setup > Panels Follow Renderers of the stage. Panels with Bake Static keep their baked light.", !playing))
+                if (LedGiInspectorUI.Warning("The light follows the group only with the area's Panels Follow Renderers on.", "Turn On",
+                    "Turn on Setup > Panels Follow Renderers of the area. Panels with Bake Static keep their baked light.", !playing))
                 {
-                    Undo.RecordObject(stage, "Panels Follow Renderers");
-                    stage.panelsFollowRenderers = true;
-                    EditorUtility.SetDirty(stage);
+                    Undo.RecordObject(area, "Panels Follow Renderers");
+                    area.panelsFollowRenderers = true;
+                    EditorUtility.SetDirty(area);
                     apply = true;
                 }
             }
-            else if (!group.moves && !stage.UsesBakedStatic(panel))
+            else if (!group.moves && !area.UsesBakedStatic(panel))
                 rebake = LedGiInspectorUI.Warning("The shadows of the static objects are not in the light of this group yet. Mark the walls, the floor and so on Static, then bake the weights.",
                     LedGiInspectorUI.RebakeLabel, LedGiInspectorUI.RebakeTip, !playing);
-            else if (!group.moves && !stage.PanelsMatchRenderers())
-                rebake = LedGiInspectorUI.Warning("The group, or another panel of the stage, was moved. Its light stays where it was baked until the weights are baked again.",
+            else if (!group.moves && !area.PanelsMatchRenderers())
+                rebake = LedGiInspectorUI.Warning("The group, or another panel of the area, was moved. Its light stays where it was baked until the weights are baked again.",
                     "Sync Panels And Re-bake", "Copy the layout from the scene, then bake the weights again.", !playing);
         }
         int outside = 0, unread = 0;
@@ -110,15 +110,15 @@ public sealed class LedGiPanelGroupEditor : Editor
         using (new EditorGUI.DisabledScope(playing))
         {
             EditorGUI.BeginChangeCheck();
-            LedGiInspectorUI.Field(P("stage"));
+            LedGiInspectorUI.Field(P("area"));
             LedGiInspectorUI.Field(P("moves"));
             if (EditorGUI.EndChangeCheck())
             {
-                if (stage != null && P("stage").objectReferenceValue != stage)
+                if (area != null && P("area").objectReferenceValue != area)
                 {
-                    Undo.RecordObject(stage, "Change LED Group Stage");
+                    Undo.RecordObject(area, "Change LED Group Area");
                     group.Detach();
-                    EditorUtility.SetDirty(stage);
+                    EditorUtility.SetDirty(area);
                     panel = null;
                 }
                 apply = true;
@@ -130,10 +130,10 @@ public sealed class LedGiPanelGroupEditor : Editor
             float brightness = EditorGUILayout.Slider(new GUIContent("Brightness", "Brightness of the light of the whole group (0 to 1)."), panel.brightness, 0f, 1f);
             if (EditorGUI.EndChangeCheck())
             {
-                Undo.RecordObject(stage, "LED Group Brightness");
+                Undo.RecordObject(area, "LED Group Brightness");
                 panel.brightness = brightness;
-                EditorUtility.SetDirty(stage);
-                stage.UpdateNow();
+                EditorUtility.SetDirty(area);
+                area.UpdateNow();
             }
         }
 
@@ -142,26 +142,26 @@ public sealed class LedGiPanelGroupEditor : Editor
 
         bool changed = serializedObject.ApplyModifiedProperties();
         EditorGUILayout.Space(6f);
-        using (new EditorGUI.DisabledScope(playing || group.stage == null))
+        using (new EditorGUI.DisabledScope(playing || group.area == null))
             apply |= GUILayout.Button(new GUIContent("Apply", ApplyTip));
 
-        if (apply && group.stage != null && !playing)
+        if (apply && group.area != null && !playing)
         {
-            Undo.RecordObjects(new Object[] { group, group.stage }, "Apply LED Group");
+            Undo.RecordObjects(new Object[] { group, group.area }, "Apply LED Group");
             group.Apply();
             EditorUtility.SetDirty(group);
-            EditorUtility.SetDirty(group.stage);
+            EditorUtility.SetDirty(group.area);
             checkedAt = double.MinValue;
             SceneView.RepaintAll();
         }
-        else if (changed && stage != null && stage.isActiveAndEnabled)
+        else if (changed && area != null && area.isActiveAndEnabled)
         {
-            stage.UpdateNow();
+            area.UpdateNow();
             SceneView.RepaintAll();
         }
         if (rebake)
         {
-            EditorApplication.delayCall += () => LedGiInspectorUI.Rebake(stage, true);
+            EditorApplication.delayCall += () => LedGiInspectorUI.Rebake(area, true);
             GUIUtility.ExitGUI();
         }
     }

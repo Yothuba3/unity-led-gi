@@ -50,7 +50,7 @@ public sealed class LedGiVolumeEditor : Editor
         {
             SerializedProperty pattern = P("patternMode");
             pattern.intValue = EditorGUILayout.IntPopup(new GUIContent("Pattern", pattern.tooltip), pattern.intValue,
-                LedGiInspectorUI.PatternNames, LedGiInspectorUI.StagePatternValues);
+                LedGiInspectorUI.PatternNames, LedGiInspectorUI.AreaPatternValues);
             if (pattern.intValue == 2)
                 EditorGUILayout.PropertyField(P("litPixel"), new GUIContent("Lit Pixel", P("litPixel").tooltip));
             if (pattern.intValue == 3)
@@ -62,7 +62,7 @@ public sealed class LedGiVolumeEditor : Editor
         if (LedGiInspectorUI.Section("volume.lighting", "Lighting"))
         {
             SerializedProperty mode = P("debugMode");
-            EditorGUILayout.HelpBox("Legacy component, kept as a memo. The shaders no longer have its receiver modes (see Legacy/LedGiLegacyModes.hlsl), so it does not light the scene. Use LedGiStage instead.", MessageType.Warning);
+            EditorGUILayout.HelpBox("Legacy component, kept as a memo. The shaders no longer have its receiver modes (see Legacy/LedGiLegacyModes.hlsl), so it does not light the scene. Use LedGiArea instead.", MessageType.Warning);
             EditorGUILayout.PropertyField(mode);
             EditorGUILayout.PropertyField(P("intensity"));
             EditorGUILayout.PropertyField(P("normalBias"));
