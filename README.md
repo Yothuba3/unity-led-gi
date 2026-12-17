@@ -182,13 +182,34 @@ While the panels follow their renderers, their weights are worked out on the GPU
 
 The weights are saved as an asset next to the scene (`LedGi_<scene name>Weights.asset`) and loaded with it. The bake also fills the voxels that lie inside colliders from their neighbors. After changing the panels, the volume or the tile counts, the inspector shows a warning with the button that bakes again.
 
+### 8. Bake the shadows of static objects (optional)
+
+With baked weights, the shadows of everything that never moves (the walls, the floor, pillars) can be baked too:
+
+1. Mark those objects **Static** (**Contribute GI** is the flag that counts). They need no colliders.
+2. Turn on **Panels > Bake Static** for the panels that should get them.
+3. Press **Re-bake Weights**.
+
+| Panel | Static objects | Moving objects |
+|---|---|---|
+| Shadows on, Bake Static off | Shadow map | Shadow map |
+| Shadows on, Bake Static on | Baked | Shadow map |
+| Shadows off or Curved, Bake Static on | Baked | No shadow |
+
+- Baked shadows cost nothing per frame, and they are the only shadows a curved panel can have. A shadow map leaves out the objects that were baked, so no shadow is counted twice.
+- Baked shadows are as fine as the voxels. They are soft, and they come from the whole area of the panel instead of its center. For a sharp shadow of a thin object leave it non-static, or leave Bake Static off.
+- A wall keeps the light out of the next room to within about one voxel. Walls at least one voxel thick do this best.
+- An object whose **Cast Shadows** is Off is not baked. Only the first level of detail of a LOD Group blocks light. Objects of other scenes are not baked.
+- The inspector says when a static object was moved, added or removed since the bake. Switching a baked object off while the scene runs does not remove its shadow.
+- **Panels Follow Renderers** and Bake Static exclude each other: the first does not use the baked weights.
+
 ### Inspector
 
 <img src="Docs/images/inspector.png" width="320" alt="Inspector of LedGiStage">
 
 The header shows what the current settings cost: tile count, voxel count, size of the weights and the number of weight reads per update. Warnings appear below it, each with the button that fixes it. Every field has a tooltip.
 
-- **Panels**: one box per panel: its renderer, the shape read from its mesh, whether it casts shadows, the size of its shadow map, whether its light is worked out without weights (**Moving**), its brightness and its image. An empty **Image** uses the material texture, then the test pattern. The label beside the field shows the image size and says **Mat** when it comes from the material (the tooltip says **Material image**). Panels are added and removed here.
+- **Panels**: one box per panel: its renderer, the shape read from its mesh, whether it casts shadows, the size of its shadow map, whether its light is worked out without weights (**Moving**), whether the shadows of static objects are baked (**Bake Static**), its brightness and its image. An empty **Image** uses the material texture, then the test pattern. The label beside the field shows the image size and says **Mat** when it comes from the material (the tooltip says **Material image**). Panels are added and removed here.
 - **Pattern**: the test image of the panels with no stage image and no material image.
 - **Lighting > Receiver Mode**: how surfaces read the LED light and its shadows: per-panel volumes with the shadow mask, or the merged volume with the shadow ratio (step 6 of [How it works](#how-it-works)). The fog is not affected by this setting.
 - **Shadows**: the shadow maps and the screen-space pass.
@@ -204,7 +225,7 @@ Assign the renderer that shows the image; the stage reads the shape from its mes
 |---|---|---|
 | Rectangle | A quad | |
 | Flat Mesh | Any flat mesh, such as a hexagon or a cut-out | Only the part the mesh covers gives light |
-| Curved | Any mesh that is not flat: a bent wall, a ring, a dome, a twisted ribbon | Lights from its surface. Casts no shadows, and shares its volumes with the other panels without shadows |
+| Curved | Any mesh that is not flat: a bent wall, a ring, a dome, a twisted ribbon | Lights from its surface. Has no shadow map (only [baked shadows](#8-bake-the-shadows-of-static-objects-optional)), and shares its volumes with the other panels without shadows |
 
 The image is where the UVs run from 0 to 1, and the light leaves the front faces of the mesh. The panel shader draws the back faces in a plain dark colour (**Back Color** on the material).
 
@@ -223,7 +244,7 @@ Working out the weights of a panel again touches every voxel and every tile, in 
 
 Measured in the editor on an RTX 5070 Ti in the show scene with four moving rectangles (whole frame, in the Game view; compare the three with each other, the figures per scene are in [Performance](#performance)): 250 fps with the panels standing still, 200 fps moving them with weights, 240 fps moving them marked Moving. A curved panel marked Moving costs slightly more than its weights while it stands still (about 0.02 ms each), so leave the setting off for panels that do not move.
 
-The bake of a stage holds no occlusion; shadows come from the shadow maps at runtime, so the set can move freely.
+Unless **Bake Static** is on, the bake of a stage holds no occlusion; shadows come from the shadow maps at runtime, so the set can move freely.
 
 ### LED bars
 
@@ -455,7 +476,7 @@ One volume costs three texture reads whatever the image resolution or the number
 <summary><b>5. Shadows come from one shadow map per panel</b></summary>
 <br>
 
-Baked occlusion would freeze the set, so the stage scenes bake no occlusion at all. Instead, each panel keeps its own volume and its own shadow map, rendered from the center of the panel with a wide field of view (150 degrees by default). Each panel's light is multiplied by that panel's visibility.
+Baked occlusion would freeze the set, so the demo scenes bake no occlusion at all (a stage can bake the shadows of its static objects: see [Bake Static](#8-bake-the-shadows-of-static-objects-optional)). Instead, each panel keeps its own volume and its own shadow map, rendered from the center of the panel with a wide field of view (150 degrees by default). Each panel's light is multiplied by that panel's visibility.
 
 Shadows are a per-panel choice (**Panels > Shadows**), and so is the resolution of each shadow map (**Panels > Map Size**): drawing the maps is the main cost of a panel that casts shadows, so a small panel can use a smaller one. A panel that casts shadows costs one volume and one shadow map. Every panel that does not needs no shadow map and shares its volumes with all the other such panels, so it adds nothing per frame beyond its tiles. There are two shared volumes, so that the light is still cut off behind each of those panels: one holds every panel on both sides and is read in front of all of them; the other leaves each panel out of the voxels behind it and is read behind any of them, at a position moved up to one cell away from the panel's plane so that the read never mixes voxels from both sides. The cut is exactly at the panel, and the light of the other panels is kept behind it. A stage holds up to 16 panels.
 
@@ -588,7 +609,7 @@ In the demo project (`Assets/_LedGi`):
 - The regular lights cast no shadows in the fog grid. The beams of the spot lights do, from the shadow maps URP draws for them, so the light needs shadows enabled and must lie within the shadow distance of the URP asset.
 - The shadow mask and the fog draw their own depth from the `MeshRenderer`s in the scene (and `SkinnedMeshRenderer`s when enabled). Anything rendered another way is not included, and objects flagged `HideFlags.DontSave` are skipped.
 - The arena scene uses 2 m voxels, so the light varies smoothly; fine detail comes from the shadows.
-- A curved panel casts no shadows, and there is no plane to cut its light at: about one voxel of light leaks behind its surface.
+- A curved panel has no shadow map (only baked shadows of static objects), and there is no plane to cut its light at: about one voxel of light leaks behind its surface.
 - The outline and the bend of a panel are only as fine as its tiles. Where triangles overlap in UV space only the first one counts, and every triangle of the mesh with UVs between 0 and 1 is taken as part of the panel.
 - With Panels Follow Renderers the weights texture must fit the largest texture size: lower **Setup > Weight Columns** when the inspector says it does not. The baked weights of the show scene are for its first five panels only (all 13 would be about 245 MB on disk), so that scene needs the mode to stay on.
 

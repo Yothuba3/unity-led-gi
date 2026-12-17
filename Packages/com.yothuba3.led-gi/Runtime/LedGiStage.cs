@@ -39,6 +39,10 @@ public sealed class LedGiStage : MonoBehaviour
         [HideInInspector] public bool direct;
         [Tooltip("Resolution of this panel's shadow map. 0: the stage's Shadows > Resolution. A small panel, or one whose shadows may be soft, can use a smaller map: drawing the maps is the main cost of a panel that casts shadows.")]
         [HideInInspector] public int shadowResolution;
+        [Tooltip("The shadows of the static objects (Static > Contribute GI) are baked into this panel's weights. They cost nothing per frame, and a panel without a shadow map (a curved one too) gets shadows this way. If the panel has a shadow map, the baked objects are left out of it. Needs Setup > Panels Follow Renderers off, and a re-bake after changing it or a static object.")]
+        [HideInInspector] public bool bakeStatic;
+        // The weights were baked with the shadows of the static objects (set by the bake).
+        [HideInInspector] public bool staticBaked;
         [Tooltip("Voxel Layout = Denser Near Panels only: how much the voxels shrink near this panel (0: not at all, 1: by the full Density Near Panels). Changing it requires re-baking the weights.")]
         [HideInInspector, Range(0f, 1f)] public float voxelDetail = 1f;
         [Tooltip("Third edge of the box around a curved panel (world space). Zero: the panel is flat.")]
@@ -98,6 +102,10 @@ public sealed class LedGiStage : MonoBehaviour
     [Min(0.1f)] public float panelVoxelRange = 2f;
     // Voxel positions the weights were baked for (LedGiVoxelGrid.Hash; 0: uniform).
     [SerializeField, HideInInspector] private int bakedGridHash;
+    // The static objects whose shadows are in the weights (Panel.bakeStatic), and what they looked like (0: none baked).
+    [SerializeField, HideInInspector] private List<Renderer> bakedOccluders = new List<Renderer>();
+    [SerializeField, HideInInspector] private int bakedOccluderHash;
+    private HashSet<Renderer> bakedOccluderSet;
 
     [Tooltip("LED panels. Each is placed by the corner at UV (0,0) and the edges along U and V.")]
     public List<Panel> panels = new List<Panel>();
@@ -539,10 +547,40 @@ public sealed class LedGiStage : MonoBehaviour
     /// <summary>False when the voxels have moved since the weights were baked (the light is then computed for the old positions).</summary>
     public bool GridMatchesBake => Grid.Hash == bakedGridHash;
 
-    /// <summary>Records that the weights now match the current voxel positions. Called by the bake.</summary>
+    /// <summary>
+    /// Records that the weights now match the current voxel positions, and that they hold no shadows of static objects
+    /// (see MarkStaticBaked). Called by the bake.
+    /// </summary>
     public void MarkGridBaked()
     {
         bakedGridHash = Grid.Hash;
+        foreach (Panel panel in panels)
+            panel.staticBaked = false;
+        bakedOccluders.Clear();
+        bakedOccluderHash = 0;
+        bakedOccluderSet = null;
+    }
+
+    /// <summary>
+    /// Records that the weights of the panels with bakeStatic hold the shadows of these objects. Their shadow maps leave
+    /// the objects out from now on. Called by the bake, after MarkGridBaked.
+    /// </summary>
+    public void MarkStaticBaked(List<Renderer> occluders, int hash)
+    {
+        foreach (Panel panel in panels)
+            panel.staticBaked = panel.bakeStatic;
+        bakedOccluders = new List<Renderer>(occluders);
+        bakedOccluderHash = hash;
+        bakedOccluderSet = null;
+    }
+
+    /// <summary>State of the static objects when their shadows were baked (0: no shadows baked).</summary>
+    public int BakedOccluderHash => bakedOccluderHash;
+
+    /// <summary>True when the light of the panel comes with the baked shadows of the static objects.</summary>
+    public bool UsesBakedStatic(Panel panel)
+    {
+        return panel.staticBaked && !panelsFollowRenderers;
     }
 
     private int GridSignature()
@@ -897,6 +935,7 @@ public sealed class LedGiStage : MonoBehaviour
 
     private void OnValidate()
     {
+        bakedOccluderSet = null; // an undo may have brought back another bake
         Normalize();
     }
 
@@ -1768,6 +1807,8 @@ public sealed class LedGiStage : MonoBehaviour
         if (depthMaterial == null)
             depthMaterial = new Material(Shader.Find("Hidden/LedGi/Depth")) { hideFlags = HideFlags.HideAndDontSave };
         CollectCasters(false);
+        if (bakedOccluderSet == null)
+            bakedOccluderSet = new HashSet<Renderer>(bakedOccluders);
         // Far enough to cover the whole volume from any panel (the map stores linear distance, so the range is free).
         // With a pull-back the near plane stays just in front of the panel, so nothing behind the panel casts a shadow.
         float back = Mathf.Max(shadowPullBack, 0f);
@@ -1790,8 +1831,12 @@ public sealed class LedGiStage : MonoBehaviour
             c.SetViewport(new Rect(0f, 0f, size, size));
             c.ClearRenderTarget(true, true, new Color(1e5f, 0f, 0f, 0f));
             c.SetViewProjectionMatrices(view, proj);
+            bool leaveOutBaked = UsesBakedStatic(panel); // their shadows are in the weights already
             foreach (Renderer r in casters)
-                c.DrawRenderer(r, depthMaterial, 0, 0);
+            {
+                if (!leaveOutBaked || !bakedOccluderSet.Contains(r))
+                    c.DrawRenderer(r, depthMaterial, 0, 0);
+            }
         }
         // the smaller, filterable copy for the fog
         c.SetComputeTextureParam(compute, kShadowMoments, "_MomentSrc", shadowMaps);

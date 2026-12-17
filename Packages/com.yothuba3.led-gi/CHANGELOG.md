@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+- **Baked shadows of static objects.** **Panels > Bake Static** bakes the shadows of the objects marked Static (Contribute GI) into a panel's weights: they cost nothing per frame, keep the light from passing through walls, and work for curved panels and panels without a shadow map. The shadow map of such a panel draws only the other objects. Needs **Panels Follow Renderers** off. From a script: `LedGiStage.Panel.bakeStatic`, then `LedGiBaker.Rebake`.
+- **Weight baking** casts no rays when no occlusion is baked, so it is faster. The weights are the same as before.
 - **Surface Cache GI.** From Unity 6.7 (URP 17.7), `LedGi/Surface` adds the indirect light of Surface Cache GI to the LED light, and has a Meta pass so that Surface Cache GI takes its materials into account. In older Unity versions the shader gives the same picture as before.
 
 ## [0.2.0] - 2026-12-10
