@@ -22,7 +22,7 @@ Shader "LedGi/Led"
             float4 _BackColor;
         CBUFFER_END
 
-        // The material image, overridden by the stage for a panel image or the test pattern.
+        // The material image, overridden by the area for a panel image or the test pattern.
         TEXTURE2D(_BaseMap);
         SAMPLER(sampler_BaseMap);
         float _LedGiVideoDim; // 1 - brightness of the panel (0 for the test pattern, which is dimmed where it is drawn)

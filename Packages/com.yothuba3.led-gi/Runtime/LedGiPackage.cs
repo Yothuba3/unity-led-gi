@@ -8,7 +8,7 @@ public static class LedGiPackage
     public const string ComputePath = Root + "/Shaders/LedGi.compute";
 
 #if UNITY_EDITOR
-    /// <summary>The compute shader every LedGiStage and LedGiBars needs (editor only).</summary>
+    /// <summary>The compute shader every LedGiArea and LedGiBars needs (editor only).</summary>
     public static ComputeShader LoadCompute()
     {
         return UnityEditor.AssetDatabase.LoadAssetAtPath<ComputeShader>(ComputePath);

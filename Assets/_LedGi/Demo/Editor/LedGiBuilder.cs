@@ -26,7 +26,7 @@ public static partial class LedGiBuilder
         {
             string text;
             // Jobs may render the shadow mask and the fog themselves.
-            LedGiStage.AutoCameraPasses = false;
+            LedGiArea.AutoCameraPasses = false;
             try
             {
                 if (job == "build") text = Build();
@@ -46,7 +46,7 @@ public static partial class LedGiBuilder
             }
             finally
             {
-                LedGiStage.AutoCameraPasses = true;
+                LedGiArea.AutoCameraPasses = true;
             }
             Directory.CreateDirectory(outDir);
             File.WriteAllText(Path.Combine(outDir, "job_" + job + ".txt"), text + "\n# done\n");
@@ -71,9 +71,9 @@ public static partial class LedGiBuilder
         var scene = EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
         Directory.CreateDirectory(Root + "/Demo/Materials");
 
-        // One panel, lit through LedGiStage (receiver mode 7: per-panel volume x screen-space shadow mask).
+        // One panel, lit through LedGiArea (receiver mode 7: per-panel volume x screen-space shadow mask).
         var rootGo = new GameObject("LedGi");
-        var vol = rootGo.AddComponent<LedGiStage>();
+        var vol = rootGo.AddComponent<LedGiArea>();
         vol.enabled = false;
         vol.compute = LedGiPackage.LoadCompute();
         vol.volumeMin = new Vector3(-6f, 0f, -4f);
@@ -100,7 +100,7 @@ public static partial class LedGiBuilder
             AssetDatabase.CreateAsset(ledMat, ledMatPath);
         }
         led.GetComponent<MeshRenderer>().sharedMaterial = ledMat;
-        vol.panels.Add(new LedGiStage.Panel
+        vol.panels.Add(new LedGiArea.Panel
         {
             origin = ledOrigin, axisX = ledAxisX, axisY = ledAxisY, normal = Vector3.back, renderer = led.GetComponent<MeshRenderer>(),
         });

@@ -8,8 +8,8 @@ A lightweight approximation of the light that LED panels (surfaces that show vid
 
 ## Quick start
 
-1. Add the **Led Gi Stage** component to an empty GameObject. A new stage has a volume of 12 x 6 x 8 m around the object and needs no bake.
-2. Give the renderer that shows the LED image (a Quad, or any mesh with UVs from 0 to 1) a material with the **LedGi/Led** shader, then press **Add Panel** on the stage and assign the renderer.
+1. Add the **Led Gi Area** component to an empty GameObject. A new area has a volume of 12 x 6 x 8 m around the object and needs no bake.
+2. Give the renderer that shows the LED image (a Quad, or any mesh with UVs from 0 to 1) a material with the **LedGi/Led** shader, then press **Add Panel** on the area and assign the renderer.
 3. Set **Setup > Volume** so that the box holds the panels and everything they should light.
 4. Give the objects to be lit a material with the **LedGi/Surface** shader, or call `LedGiShade` (`Shaders/LedGiLighting.hlsl`) from a shader of your own; `LedGiSampleLight` in the same file gives the light alone, for a BRDF of your own. In a Shader Graph, use the **LED Panel GI Lit** sub graph (connect it to Emission).
 5. Assign a texture or a render texture to **Image** of each panel (**Panels**). If empty, the panel uses the main texture of its renderer's shared material (**Image** on **LedGi/Led**), and if there is none, the test pattern chosen in **Pattern**. A texture that is not ready (a render texture that does not exist yet) leaves the panel black. The material's main texture tiling and offset apply to either texture source, with the texture's wrap mode per axis (Repeat, Clamp, Mirror or Mirror Once); the test pattern ignores them.
@@ -22,7 +22,7 @@ For a player build, add `Hidden/LedGi/Depth` and `Hidden/LedGi/Fog` to **Project
 
 | Folder | Contents |
 |---|---|
-| `Runtime/` | `LedGiStage` (panels, volume, shadows, fog), `LedGiBars` (LED bars) and what they use |
+| `Runtime/` | `LedGiArea` (panels, volume, shadows, fog), `LedGiPanelGroup` (many LEDs as one panel), `LedGiBars` (LED bars) and what they use |
 | `Shaders/` | The compute shader, the receiver functions (`LedGiLighting.hlsl`), the sub graphs for Shader Graph, the sample surface shader and the shaders of the panels and bars |
 | `Editor/` | Inspectors and weight baking (`LedGiBaker`) |
 | `Samples~/` | The Basic Stage sample |

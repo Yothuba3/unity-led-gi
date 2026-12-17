@@ -11,7 +11,7 @@ using UnityEngine.Rendering.Universal;
 ///
 ///   five LED panels (back wall, two wings, ceiling, stage front)  receiver mode 8, so all five cast shadows
 ///   grille under the ceiling panel, sliding slatted screens        light shafts in the fog, moving shadows
-///   LED bars on the roof, the runway, the stands and the ceiling   merged into the stage's volume
+///   LED bars on the roof, the runway, the stands and the ceiling   merged into the area's volume
 ///   three spot lights on the performers                            regular URP lights on the same surfaces
 ///   flying boards, balls and beams                                 moving casters and receivers
 ///   test pattern "Show Reel": a scan line, a wipe, a chase...      the light changes in amount and place
@@ -124,26 +124,26 @@ public static partial class LedGiBuilder
         const string scenePath = Root + "/Demo/Scenes/LedGiShow.unity";
 
         var scene = EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
-        var rootGo = new GameObject("LedGiStage");
-        var stage = rootGo.AddComponent<LedGiStage>();
-        stage.enabled = false;
-        stage.compute = LedGiPackage.LoadCompute();
-        stage.volumeMin = new Vector3(-ShowHalfWidth, 0f, -ShowHalfDepth);
-        stage.volumeSize = new Vector3(ShowHalfWidth * 2f, ShowHeight, ShowHalfDepth * 2f);
+        var rootGo = new GameObject("LedGiArea");
+        var area = rootGo.AddComponent<LedGiArea>();
+        area.enabled = false;
+        area.compute = LedGiPackage.LoadCompute();
+        area.volumeMin = new Vector3(-ShowHalfWidth, 0f, -ShowHalfDepth);
+        area.volumeSize = new Vector3(ShowHalfWidth * 2f, ShowHeight, ShowHalfDepth * 2f);
         // Cells of 2.5 x 2.2 x 2.5 m and 12 x 7 tiles per panel: with five panels this keeps the weights under 100 MB on disk.
-        stage.volumeResolution = new Vector3Int(28, 10, 40);
-        stage.tilesX = 12;
-        stage.tilesY = 7;
-        stage.weightColumns = 16;
-        stage.debugMode = 8; // merged volume x shadow ratio: every panel is shadowed and the bars are included
-        stage.patternMode = 6;   // show reel
-        stage.patternTime = 4.05f; // edit mode: the full image at the start of the wipe scene
-        stage.intensity = 12f;
-        stage.shadowResolution = 2048;
-        stage.shadowPullBack = 6f; // the shafts and the shadows of the screens fan out less
-        stage.fog = true;
-        stage.fogDensity = 0.012f;
-        stage.fogMaxDistance = 150f;
+        area.volumeResolution = new Vector3Int(28, 10, 40);
+        area.tilesX = 12;
+        area.tilesY = 7;
+        area.weightColumns = 16;
+        area.debugMode = 8; // merged volume x shadow ratio: every panel is shadowed and the bars are included
+        area.patternMode = 6;   // show reel
+        area.patternTime = 4.05f; // edit mode: the full image at the start of the wipe scene
+        area.intensity = 12f;
+        area.shadowResolution = 2048;
+        area.shadowPullBack = 6f; // the shafts and the shadows of the screens fan out less
+        area.fog = true;
+        area.fogDensity = 0.012f;
+        area.fogMaxDistance = 150f;
 
         // LED panels. Each is given by its corner at UV (0,0) and its two edges; the normal follows from them.
         Material ledMat = AssetDatabase.LoadAssetAtPath<Material>(Root + "/Demo/Materials/Led.mat");
@@ -158,7 +158,7 @@ public static partial class LedGiBuilder
             quad.transform.localScale = new Vector3(axisX.magnitude, axisY.magnitude, 1f);
             Object.DestroyImmediate(quad.GetComponent<Collider>());
             quad.GetComponent<MeshRenderer>().sharedMaterial = ledMat;
-            stage.panels.Add(new LedGiStage.Panel
+            area.panels.Add(new LedGiArea.Panel
             {
                 origin = origin, axisX = axisX, axisY = axisY, normal = normal, renderer = quad.GetComponent<MeshRenderer>(),
             });
@@ -483,22 +483,22 @@ public static partial class LedGiBuilder
 
         var job = new LedGiBaker.Job
         {
-            volumeMin = stage.volumeMin, volumeSize = stage.volumeSize, volumeResolution = stage.volumeResolution,
-            tilesX = stage.tilesX, tilesY = stage.tilesY, weightColumns = stage.weightColumns, occlusion = false,
+            volumeMin = area.volumeMin, volumeSize = area.volumeSize, volumeResolution = area.volumeResolution,
+            tilesX = area.tilesX, tilesY = area.tilesY, weightColumns = area.weightColumns, occlusion = false,
             mirrorBehindPanels = true, writeGeometricF = false,
-            ledOrigins = stage.panels.ConvertAll(p => p.origin).ToArray(),
-            ledAxesX = stage.panels.ConvertAll(p => p.axisX).ToArray(),
-            ledAxesY = stage.panels.ConvertAll(p => p.axisY).ToArray(),
-            ledNormals = stage.panels.ConvertAll(p => p.normal).ToArray(),
+            ledOrigins = area.panels.ConvertAll(p => p.origin).ToArray(),
+            ledAxesX = area.panels.ConvertAll(p => p.axisX).ToArray(),
+            ledAxesY = area.panels.ConvertAll(p => p.axisY).ToArray(),
+            ledNormals = area.panels.ConvertAll(p => p.normal).ToArray(),
         };
         string bakeInfo = Bake(job, "Show");
-        stage.weights = job.weights;
-        stage.enabled = true;
+        area.weights = job.weights;
+        area.enabled = true;
         // The bars name their baked assets after the scene, so it has to be saved before they are added.
         EditorSceneManager.SaveScene(scene, scenePath);
 
         // LED bars: 26 bars of 8 segments (the bar weights grow with segments x voxels, so the count is kept low).
-        LedGiBars bars = BeginStageBars(stage);
+        LedGiBars bars = BeginAreaBars(area);
         bars.segmentsPerBar = 8;
         bars.barRadius = 0.06f;
         bars.intensity = 150f;
@@ -532,18 +532,18 @@ public static partial class LedGiBuilder
         // front and back edges of the small stage
         AddBar(new Vector3(-smallWidth * 0.5f, ShowRunwayTop - 0.15f, smallFront - 0.05f), new Vector3(smallWidth * 0.5f, ShowRunwayTop - 0.15f, smallFront - 0.05f));
         AddBar(new Vector3(-smallWidth * 0.5f, ShowRunwayTop - 0.15f, smallBack + 0.05f), new Vector3(-runwayWidth * 0.5f, ShowRunwayTop - 0.15f, smallBack + 0.05f));
-        string barsInfo = FinishStageBars(bars);
+        string barsInfo = FinishAreaBars(bars);
 
         // Turns in play mode: all panels, then each panel alone (with all of them lit the shafts of one panel drown in
         // the haze of the others).
         var turns = rootGo.AddComponent<LedGiShowTurns>();
-        turns.stage = stage;
+        turns.area = area;
         turns.bars = bars;
         turns.lights = new[] { spotLeft, spotRight, spotSmall };
 
         EditorSceneManager.SaveScene(scene, scenePath);
         AssetDatabase.SaveAssets();
-        return "built show: panels=" + stage.panels.Count + " people=" + people + " set boxes=" + set.Count + "\n" + bakeInfo + "\n" + barsInfo;
+        return "built show: panels=" + area.panels.Count + " people=" + people + " set boxes=" + set.Count + "\n" + bakeInfo + "\n" + barsInfo;
     }
 
     /// <summary>

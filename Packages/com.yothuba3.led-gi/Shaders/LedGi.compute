@@ -4,6 +4,7 @@
 //  TileAverage  : exact average of block x block pixels into one tile color
 //  VolumeUpdate : sums baked weights x tile colors and writes the L1 spherical harmonics volume
 //  VolumeMerge  : experiment: sums the per-panel volumes (and the bar volume) into one merged volume
+//  VolumeShare  : several areas at once: the same sum, written into the 3D texture the areas share
 //  FogInject    : froxel fog: light scattered in each cell of a camera-aligned grid (per-panel volumes x shadow maps,
 //                 plus the regular point and spot lights)
 //  FogIntegrate : froxel fog: accumulates the scattered light along the view direction
@@ -12,6 +13,7 @@
 #pragma kernel TileAverage
 #pragma kernel VolumeUpdate
 #pragma kernel VolumeMerge
+#pragma kernel VolumeShare
 #pragma kernel FogInject
 #pragma kernel WeightBake
 #pragma kernel ShadowMoments
@@ -46,7 +48,7 @@ int _PanelAtlas;    // 0: all panels merged. 1 or more: number of volumes packed
 int _SharedSlot;    // with _PanelAtlas >= 1: the first of the two volumes shared by the panels that cast no shadows (-1: none)
 int _MergeCount;    // VolumeMerge: how many of the packed volumes are summed (the second shared volume is left out)
 int _PanelCount;    // number of panels (used with _PanelAtlas >= 1)
-#define FOG_MAX_PANELS 16 // LedGiStage.MaxPanels
+#define FOG_MAX_PANELS 16 // LedGiArea.MaxPanels
 float4 _PanelSlots[FOG_MAX_PANELS];  // x: the volume each panel is summed into (several panels may share one)
 float4 _PanelPlanes[FOG_MAX_PANELS]; // per panel. xyz: normal of the emitting side, w: -dot(normal, point on the panel)
 float4 _UpdateVolMin;                // minimum corner of the volume
@@ -235,7 +237,7 @@ void TileAverage(uint3 id : SV_DispatchThreadID)
     _Dst[id.xy + uint2(_TileOffsetX, 0)] = sum / (float)(_TileBlock * _TileBlock);
 }
 
-// ---- Panels lit directly (LedGiStage.Panel.direct) ----
+// ---- Panels lit directly (LedGiArea.Panel.direct) ----
 // A panel that moves has no weights: its light is worked out here every frame from where the panel is. For a voxel far
 // from the panel its tiles are merged into fewer, larger patches (their mean color, one point each), so that voxel
 // needs a few form factors instead of one per tile. A rectangle's patches follow from its corner and edges; for any
@@ -253,8 +255,8 @@ float4 _DirectNormal[FOG_MAX_PANELS];     // xyz: the way the panel faces (0: no
 float4 _DirectLevels[DIRECT_MAX_LEVELS];  // per level. x, y: patches across and down, z: first row in _TileLevels, w: tiles a patch is wide
 int _DirectLevelCount;
 float _DirectDetail;                      // the largest a patch may look from the voxel (its diagonal / its distance)
-float _DirectMeshDetail;                  // the same for a mesh's nodes (LedGiStage.MeshDetail)
-// Per panel, tile and point: position, area vector (LedGiStage.PanelSamples). World space, but for a mesh lit directly:
+float _DirectMeshDetail;                  // the same for a mesh's nodes (LedGiArea.MeshDetail)
+// Per panel, tile and point: position, area vector (LedGiArea.PanelSamples). World space, but for a mesh lit directly:
 // the mesh's own space.
 StructuredBuffer<float4> _PanelSamples;
 // The tree of a mesh panel, parents before children, in the mesh's own space. Three entries per node:
@@ -602,6 +604,66 @@ void VolumeMerge(uint3 id : SV_DispatchThreadID)
     _ShB[id] = b;
 }
 
+// Several areas at once (LedGiAreas): an area that is not the main one writes its light into its two blocks of the
+// shared texture. Front: the sum of every panel, mirrored behind each of them by the bake, so a read next to a panel does
+// not mix in the darkness behind it. Behind: each panel left out of the voxels behind it, read by the points that lie
+// behind one of the panels (LedGiAreaBehind in LedGiLighting.hlsl).
+int _ShareOwn;                         // panels with a volume of their own (the panels that cast shadows)
+float4 _SharePlanes[FOG_MAX_PANELS];   // their planes. xyz: normal of the emitting side, w: -dot(normal, point on the panel)
+float4 _ShareFront;                    // xyz: first voxel of each block
+float4 _ShareBehind;
+
+[numthreads(4, 4, 4)]
+void VolumeShare(uint3 id : SV_DispatchThreadID)
+{
+    if (id.x >= (uint)_VolSizeX || id.y >= (uint)_VolSizeY || id.z >= (uint)_VolSizeZ)
+        return;
+
+    float3 center = float3(_VoxelCenters[id.x].x, _VoxelCenters[id.y].y, _VoxelCenters[id.z].z);
+    float4 r = 0.0, g = 0.0, b = 0.0;
+    float4 behindR = 0.0, behindG = 0.0, behindB = 0.0;
+    for (int p = 0; p < _MergeCount; p++)
+    {
+        int4 at = int4(id.x + p * _VolSizeX, id.y, id.z, 0);
+        float4 pr = _AtlasR.Load(at), pg = _AtlasG.Load(at), pb = _AtlasB.Load(at);
+        r += pr;
+        g += pg;
+        b += pb;
+        if (p < _ShareOwn)
+        {
+            float keep = dot(_SharePlanes[p].xyz, center) + _SharePlanes[p].w >= 0.0 ? 1.0 : 0.0;
+            behindR += pr * keep;
+            behindG += pg * keep;
+            behindB += pb * keep;
+        }
+        else
+        {
+            // the second of the two volumes the panels without shadow maps share
+            at.x += _VolSizeX;
+            behindR += _AtlasR.Load(at);
+            behindG += _AtlasG.Load(at);
+            behindB += _AtlasB.Load(at);
+        }
+    }
+    if (_MergeBars != 0)
+    {
+        float4 barR = _BarR.Load(int4(id, 0)), barG = _BarG.Load(int4(id, 0)), barB = _BarB.Load(int4(id, 0));
+        r += barR;
+        g += barG;
+        b += barB;
+        behindR += barR;
+        behindG += barG;
+        behindB += barB;
+    }
+    uint3 front = id + (uint3)_ShareFront.xyz, behind = id + (uint3)_ShareBehind.xyz;
+    _ShR[front] = r;
+    _ShG[front] = g;
+    _ShB[front] = b;
+    _ShR[behind] = behindR;
+    _ShG[behind] = behindG;
+    _ShB[behind] = behindB;
+}
+
 // ---- Froxel fog ----
 // The fog is computed on a coarse grid aligned with the camera (froxels) instead of per screen pixel:
 // the cost depends on the grid size, not on the screen resolution, and the screen only reads the result once.
@@ -622,7 +684,7 @@ float4 _FogRayBL;         // view ray per meter of forward distance (the four sc
 float4 _FogRayBR;
 float4 _FogRayTL;
 float4 _FogRayTR;
-float4 _FogRange;         // x: forward distance of the first slice (m), y: covered range (m), z: slice distribution exponent, w: density (1/m)
+float4 _FogRange;         // x: forward distance of the first slice (m), y: covered range (m), z: slice distribution exponent
 float4 _FogVolMin;
 float4 _FogVolInvSize;
 float4 _FogAtlas;         // x: number of volumes packed side by side, y: voxels along x of one volume, z: flip the shadow maps, w: 1 while a bar volume is active
@@ -638,11 +700,28 @@ float4 _FogPanelAxesX[FOG_MAX_PANELS];   // xyz: direction of the edge along U, 
 float4 _FogPanelAxesY[FOG_MAX_PANELS];   // xyz: direction of the edge along V, w: its length (m)
 float4 _FogBarVolMin;
 float4 _FogBarVolInvSize;
-#define FOG_MAX_LIGHTS 128 // LedGiStage.MaxFogLights
+#define FOG_MAX_LIGHTS 128 // LedGiArea.MaxFogLights
 float4 _FogLights;                          // x: number of regular lights, y: their brightness in the fog
 float4 _FogLightPositions[FOG_MAX_LIGHTS];  // xyz: position, w: 1 / range^2
 float4 _FogLightColors[FOG_MAX_LIGHTS];     // rgb: color x intensity, w: offset of the cone falloff (1 for a point light)
 float4 _FogLightDirections[FOG_MAX_LIGHTS]; // xyz: direction a spot light points in, w: scale of the cone falloff (0 for a point light)
+
+// Several areas with fog: each adds its part to the grid in a dispatch of its own. The fog of an area fades out with its
+// light, so two areas that overlap in a passage go over into each other.
+#define FOG_MAX_AREAS 8 // LedGiArea.MaxAreas
+float4 _FogArea;                        // x: which of the areas below this dispatch adds, y: how many there are, z: 1: add to what _FogSrc holds
+float4 _FogAreaMin[FOG_MAX_AREAS];      // xyz: lower corner of the volume, w: density of the fog in it (1/m)
+float4 _FogAreaMax[FOG_MAX_AREAS];      // xyz: upper corner
+float4 _FogAreaFadeMin[FOG_MAX_AREAS];  // xyz: 1 / distance over which the area fades out towards its lower faces
+float4 _FogAreaFadeMax[FOG_MAX_AREAS];  // xyz: the same for the upper faces
+
+// Share of an area at a point of the fog: 1 inside its volume, 0 outside (LedGiAreaWeight in LedGiLighting.hlsl).
+float FogAreaWeight(int area, float3 positionWS)
+{
+    float3 w = saturate((positionWS - _FogAreaMin[area].xyz) * _FogAreaFadeMin[area].xyz)
+             * saturate((_FogAreaMax[area].xyz - positionWS) * _FogAreaFadeMax[area].xyz);
+    return w.x * w.y * w.z;
+}
 
 float3 FogRay(float2 uv)
 {
@@ -839,15 +918,25 @@ void FogInject(uint3 id : SV_DispatchThreadID)
     // Several positions across the depth of the cell: a cell is much deeper than it is wide, and one position per cell
     // would turn thin light shafts into steps.
     const int taps = 2;
-    float3 light = 0.0;
-    float inside = 0.0;
+    float3 light = 0.0;  // scattered toward the camera per meter
+    float sigma = 0.0;   // extinction per meter
+    int own = (int)_FogArea.x;
+    int areas = min((int)_FogArea.y, FOG_MAX_AREAS);
     for (int s = 0; s < taps; s++)
     {
         float3 p = _FogCamPos.xyz + ray * FogSliceDistance((id.z + (s + 0.5) / taps) / _FogSize.z);
         float3 uvw = (p - _FogVolMin.xyz) * _FogVolInvSize.xyz;
         if (any(uvw < 0.0) || any(uvw > 1.0))
             continue; // the fog exists inside the volume only
-        inside += 1.0;
+        // The light of this area reaches the fog of every area at the point; the fog it adds is its own.
+        float share = FogAreaWeight(own, p);
+        float density = 0.0;
+        for (int i = 0; i < areas; i++)
+            density += FogAreaWeight(i, p) * _FogAreaMin[i].w;
+        sigma += share * _FogAreaMin[own].w;
+        if (share * density <= 0.0)
+            continue;
+        float3 here = 0.0;
         int shadowSlots = (int)_FogShadow.w;
         int panels = min(shadowSlots + (_FogFlatParams.z > 0.5 ? 1 : 0), FOG_MAX_PANELS);
         for (int k = 0; k < panels; k++)
@@ -873,7 +962,7 @@ void FogInject(uint3 id : SV_DispatchThreadID)
             }
             float3 a = float3((clamp(q.x, 0.5 / nx, 1.0 - 0.5 / nx) + place) / _FogAtlas.x, q.y, q.z);
             // isotropic scattering, so only the mean radiance over all directions (the constant term) is used
-            light += vis * float3(_AtlasR.SampleLevel(sampler_linear_clamp, a, 0).w,
+            here += vis * float3(_AtlasR.SampleLevel(sampler_linear_clamp, a, 0).w,
                                   _AtlasG.SampleLevel(sampler_linear_clamp, a, 0).w,
                                   _AtlasB.SampleLevel(sampler_linear_clamp, a, 0).w);
         }
@@ -881,15 +970,17 @@ void FogInject(uint3 id : SV_DispatchThreadID)
         {
             float3 b = (p - _FogBarVolMin.xyz) * _FogBarVolInvSize.xyz;
             if (_FogBarVolMin.w > 0.5)
-                b = VolumeWarp(b); // baked for the stage's voxel positions
+                b = VolumeWarp(b); // baked for the area's voxel positions
             if (all(b >= 0.0) && all(b <= 1.0))
-                light += float3(_BarR.SampleLevel(sampler_linear_clamp, b, 0).w,
+                here += float3(_BarR.SampleLevel(sampler_linear_clamp, b, 0).w,
                                 _BarG.SampleLevel(sampler_linear_clamp, b, 0).w,
                                 _BarB.SampleLevel(sampler_linear_clamp, b, 0).w);
         }
+        light += here * (share * density);
     }
     light /= taps;
-    if (_FogLights.x > 0.5)
+    sigma /= taps;
+    if (_FogLights.x > 0.5 && _FogAreaMin[own].w > 0.0)
     {
         // The regular lights get more positions across the depth of the cell: the cone of a spot light is often thinner
         // than a cell is deep, and it costs little because no texture is read.
@@ -900,13 +991,11 @@ void FogInject(uint3 id : SV_DispatchThreadID)
             float3 p = _FogCamPos.xyz + ray * FogSliceDistance((id.z + (j + 0.5) / lightTaps) / _FogSize.z);
             float3 uvw = (p - _FogVolMin.xyz) * _FogVolInvSize.xyz;
             if (all(uvw >= 0.0) && all(uvw <= 1.0))
-                regular += FogRegularLights(p);
+                regular += FogRegularLights(p) * (FogAreaWeight(own, p) * _FogAreaMin[own].w);
         }
         light += regular / lightTaps;
     }
-    float sigma = _FogRange.w * inside / taps;
-    // rgb: light scattered toward the camera per meter, a: extinction per meter
-    _FogDst[id] = float4(light * _FogRange.w, sigma);
+    _FogDst[id] = float4(light, sigma) + (_FogArea.z > 0.5 ? _FogSrc.Load(int4(id, 0)) : 0.0);
 }
 
 [numthreads(8, 8, 1)]
@@ -1013,9 +1102,9 @@ void ShadowMoments(uint3 id : SV_DispatchThreadID)
     _MomentDst[id] = sum / (scale * scale);
 }
 
-// ---- Weights of one panel, for where it is now (LedGiStage.panelsFollowRenderers) ----
+// ---- Weights of one panel, for where it is now (LedGiArea.panelsFollowRenderers) ----
 // The same vector form factors as the bake (LedGiBaker.Bake): 2 x 2 points per tile, mirrored for the voxels behind
-// the panel. No occlusion is baked into the stage's weights, so they depend on the positions only.
+// the panel. No occlusion is baked into the area's weights, so they depend on the positions only.
 RWTexture2D<float4> _WeightsOut;
 int _BakePanel;
 float4 _BakeOrigin;   // a point of the panel's plane
@@ -1069,8 +1158,10 @@ void WeightBake(uint3 id : SV_DispatchThreadID)
 // target, which the tile colors are averaged from. The read is a filtered one, at the mip level that brings the image
 // down to the size of the target when the image has mip levels.
 Texture2D<float4> _Image;
-float4 _ImageParams; // x: mip level, y: brightness, zw: TextureWrapMode for U and V
+float4 _ImageParams; // x: mip level, zw: TextureWrapMode for U and V
 float4 _ImageST; // xy: tiling, zw: offset
+float4 _ImageColor; // multiplied onto the image, with the brightness
+float4 _ImageCell; // the pixels of the target the image fills (xy: corner, zw: size): all of it, or the tiles of one LED of a group
 
 float ImageWrap(float uv, int mode)
 {
@@ -1087,14 +1178,12 @@ float ImageWrap(float uv, int mode)
 [numthreads(8, 8, 1)]
 void Image(uint3 id : SV_DispatchThreadID)
 {
-    uint w, h;
-    _Dst.GetDimensions(w, h);
-    if (id.x >= w || id.y >= h)
+    if (any((float2)id.xy >= _ImageCell.zw))
         return;
 
-    float2 uv = (id.xy + 0.5) / float2(w, h);
+    float2 uv = (id.xy + 0.5) / _ImageCell.zw;
     uv = uv * _ImageST.xy + _ImageST.zw;
     uv = float2(ImageWrap(uv.x, (int)_ImageParams.z), ImageWrap(uv.y, (int)_ImageParams.w));
     float3 c = _Image.SampleLevel(sampler_trilinear_clamp, uv, _ImageParams.x).rgb;
-    _Dst[id.xy] = float4(max(c, 0.0) * _ImageParams.y, 1.0);
+    _Dst[id.xy + (uint2)_ImageCell.xy] = float4(max(c, 0.0) * _ImageColor.rgb, 1.0);
 }

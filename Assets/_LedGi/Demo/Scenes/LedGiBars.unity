@@ -431,7 +431,7 @@ MonoBehaviour:
   screenTilesY: 9
   screenPattern: 5
   screenIntensity: 3
-  addToStage: 0
+  addToArea: 0
   surfaceInsetCells: 0.5
   intensity: 30
   normalBias: 0.3

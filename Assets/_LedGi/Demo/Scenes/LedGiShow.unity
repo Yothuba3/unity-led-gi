@@ -783,7 +783,7 @@ GameObject:
   - component: {fileID: 351107848}
   - component: {fileID: 351107850}
   m_Layer: 0
-  m_Name: LedGiStage
+  m_Name: LedGiArea
   m_TagString: Untagged
   m_Icon: {fileID: 0}
   m_NavMeshLayer: 0
@@ -800,7 +800,7 @@ MonoBehaviour:
   m_EditorHideFlags: 0
   m_Script: {fileID: 11500000, guid: 9a14a2aa2e33f664bbe5e59d8a4bf03b, type: 3}
   m_Name: 
-  m_EditorClassIdentifier: Assembly-CSharp::LedGiStage
+  m_EditorClassIdentifier: Assembly-CSharp::LedGiArea
   compute: {fileID: 7200000, guid: 4a0c1841d5367254db2eacdba076fb5d, type: 3}
   weights: {fileID: 2800000, guid: 465f6de34f2d1e04b8950e4ac00a276f, type: 2}
   weightColumns: 8
@@ -3860,7 +3860,7 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: 3229051b5e5b00d43b109192e819c27a, type: 3}
   m_Name: 
   m_EditorClassIdentifier: Assembly-CSharp::LedGiShowTurns
-  stage: {fileID: 351107848}
+  area: {fileID: 351107848}
   bars: {fileID: 774740713}
   lights:
   - {fileID: 910148172}
@@ -5184,7 +5184,7 @@ MonoBehaviour:
   screenTilesY: 9
   screenPattern: 5
   screenIntensity: 3
-  addToStage: 1
+  addToArea: 1
   surfaceInsetCells: 0
   intensity: 150
   normalBias: 0.3
@@ -6603,7 +6603,7 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: 9dafb543c0996644fa285bc820ed1cd0, type: 3}
   m_Name: 
   m_EditorClassIdentifier: Assembly-CSharp::LedGiKineticPanels
-  stage: {fileID: 351107848}
+  area: {fileID: 351107848}
   panels:
   - {fileID: 824426036}
   - {fileID: 1937126041}
