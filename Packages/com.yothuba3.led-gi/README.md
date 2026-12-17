@@ -22,7 +22,7 @@ For a player build, add `Hidden/LedGi/Depth` and `Hidden/LedGi/Fog` to **Project
 
 | Folder | Contents |
 |---|---|
-| `Runtime/` | `LedGiStage` (panels, volume, shadows, fog), `LedGiBars` (LED bars) and what they use |
+| `Runtime/` | `LedGiStage` (panels, volume, shadows, fog), `LedGiPanelGroup` (many LEDs as one panel), `LedGiBars` (LED bars) and what they use |
 | `Shaders/` | The compute shader, the receiver functions (`LedGiLighting.hlsl`), the sub graphs for Shader Graph, the sample surface shader and the shaders of the panels and bars |
 | `Editor/` | Inspectors and weight baking (`LedGiBaker`) |
 | `Samples~/` | The Basic Stage sample |

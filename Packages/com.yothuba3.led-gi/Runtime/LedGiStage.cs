@@ -29,6 +29,10 @@ public sealed class LedGiStage : MonoBehaviour
         public Vector3 normal;
         [Tooltip("Renderer that shows the panel image. Also used to detect that the panel has been moved since the bake.")]
         public Renderer renderer;
+        [Tooltip("Many LEDs that stand for this panel together, instead of one renderer.")]
+        [HideInInspector] public LedGiPanelGroup group;
+        // Set for the panel of a group, so that it gives no light once the group is gone.
+        [HideInInspector] public bool grouped;
         [Tooltip("Image shown on this panel: a texture, or a render texture that something else draws into (a Video Player, a camera). None: the main texture of the panel's material, or the test pattern if there is none.")]
         [HideInInspector] public Texture image;
         [Tooltip("Brightness of this panel's image (0 to 1, for checking one panel at a time).")]
@@ -39,10 +43,10 @@ public sealed class LedGiStage : MonoBehaviour
         [HideInInspector] public bool direct;
         [Tooltip("Resolution of this panel's shadow map. 0: the stage's Shadows > Resolution. A small panel, or one whose shadows may be soft, can use a smaller map: drawing the maps is the main cost of a panel that casts shadows.")]
         [HideInInspector] public int shadowResolution;
-        [Tooltip("The shadows of the static objects (Static > Contribute GI) are baked into this panel's weights. They cost nothing per frame, and a panel without a shadow map (a curved one too) gets shadows this way. If the panel has a shadow map, the baked objects are left out of it. Needs Setup > Panels Follow Renderers off, and a re-bake after changing it or a static object.")]
+        [Tooltip("The shadows of the static objects (Static > Contribute GI) are baked into this panel's weights. They cost nothing per frame, and a panel without a shadow map (a curved one too) gets shadows this way. If the panel has a shadow map, the baked objects are left out of it. The panel then stays where it was baked, also with Setup > Panels Follow Renderers on. Needs a re-bake after changing it or a static object.")]
         [HideInInspector] public bool bakeStatic;
-        // The weights were baked with the shadows of the static objects (set by the bake).
-        [HideInInspector] public bool staticBaked;
+        // The weights were baked with the shadows of the static objects: which panel it was then, plus one (0: they were not).
+        [HideInInspector] public int bakedPanel;
         [Tooltip("Voxel Layout = Denser Near Panels only: how much the voxels shrink near this panel (0: not at all, 1: by the full Density Near Panels). Changing it requires re-baking the weights.")]
         [HideInInspector, Range(0f, 1f)] public float voxelDetail = 1f;
         [Tooltip("Third edge of the box around a curved panel (world space). Zero: the panel is flat.")]
@@ -66,6 +70,9 @@ public sealed class LedGiStage : MonoBehaviour
 
         /// <summary>True when the panel has a volume and a shadow map of its own. A curved panel never does.</summary>
         public bool CastsShadows => castShadows && !curved;
+
+        /// <summary>The object the panel moves with: its renderer, or its group (null: none, or it is gone).</summary>
+        public Transform Anchor => grouped ? (group != null ? group.transform : null) : renderer != null ? renderer.transform : null;
     }
 
     /// <summary>How the voxels are spread through the volume.</summary>
@@ -83,7 +90,7 @@ public sealed class LedGiStage : MonoBehaviour
     public Texture2D weights;
     [Tooltip("Number of voxels packed into one row of the weights texture.")]
     [Min(1)] public int weightColumns = 16;
-    [Tooltip("The panels follow the transforms of their renderers while the scene runs: move, rotate or scale a panel and its light, its shadows and the fog follow. The weights are worked out on the GPU, again for each panel that moved, so the baked Weights texture is not used and panels can be added without baking. A panel that stands still costs nothing extra. With Voxel Layout = Denser Near Panels the voxels stay where they were when the stage was built.")]
+    [Tooltip("The panels follow the transforms of their renderers while the scene runs: move, rotate or scale a panel and its light, its shadows and the fog follow. The weights are worked out on the GPU, again for each panel that moved, so the baked Weights texture is not used (except for panels with Bake Static, which stay where they were baked) and panels can be added without baking. A panel that stands still costs nothing extra. With Voxel Layout = Denser Near Panels the voxels stay where they were when the stage was built.")]
     public bool panelsFollowRenderers;
     [Tooltip("Rectangles marked Moving: how large a merged patch of tiles may look from a voxel (its diagonal / its distance). Smaller: closer to the light of every single tile, and more work. Other meshes always use a fine value: with them it makes no difference to the cost.")]
     [Range(0.1f, 1f)] public float movingPanelDetail = 0.35f;
@@ -213,11 +220,12 @@ public sealed class LedGiStage : MonoBehaviour
     private CommandBuffer cmd;
     private MaterialPropertyBlock block;
 
-    private struct MainTextureProperty
+    internal struct MainTextureProperty
     {
         public bool exists;
         public int texture;
         public int st;
+        public int color; // the main color (0: the shader has none)
     }
 
     private enum PanelSourceKind { Pattern, Panel, Material }
@@ -242,6 +250,8 @@ public sealed class LedGiStage : MonoBehaviour
     private Vector3[] samplePositions, sampleAreas;
     private Vector4[] samplePacked;
     private readonly bool[] panelMoved = new bool[MaxPanels];
+    private int bakedPanels;          // the panels whose part of liveWeights comes from the baked weights
+    private bool bakedPanelsCopied;   // and is there already
     // Panels lit directly (Panel.direct): the tile colors merged level by level, and where those panels are
     private RenderTexture tileLevels;
     private int kTileMerge;
@@ -272,7 +282,7 @@ public sealed class LedGiStage : MonoBehaviour
     /// <summary>True when the panel's light is worked out every frame from where the panel is, without weights.</summary>
     public bool IsDirect(Panel panel)
     {
-        return panelsFollowRenderers && panel.direct;
+        return panelsFollowRenderers && panel.direct && !UsesBakedStatic(panel);
     }
 
     // What is left of a mesh's transform without its position and its rotation (its scale, and any shear): the tree is
@@ -374,8 +384,8 @@ public sealed class LedGiStage : MonoBehaviour
             directOrigin[i] = p.origin;
             if (mesh)
             {
-                Transform t = p.renderer.transform;
-                Matrix4x4 m = p.renderer.localToWorldMatrix;
+                Transform t = p.Anchor;
+                Matrix4x4 m = t.localToWorldMatrix;
                 Matrix4x4 toLocal = Matrix4x4.TRS(m.GetColumn(3), t.rotation, Vector3.one).inverse;
                 Matrix4x4 shape = toLocal * m;
                 if (directSource[i] != p.samplePositions || !SameShape(shape, directShape[i]))
@@ -555,7 +565,7 @@ public sealed class LedGiStage : MonoBehaviour
     {
         bakedGridHash = Grid.Hash;
         foreach (Panel panel in panels)
-            panel.staticBaked = false;
+            panel.bakedPanel = 0;
         bakedOccluders.Clear();
         bakedOccluderHash = 0;
         bakedOccluderSet = null;
@@ -567,8 +577,8 @@ public sealed class LedGiStage : MonoBehaviour
     /// </summary>
     public void MarkStaticBaked(List<Renderer> occluders, int hash)
     {
-        foreach (Panel panel in panels)
-            panel.staticBaked = panel.bakeStatic;
+        for (int i = 0; i < panels.Count; i++)
+            panels[i].bakedPanel = panels[i].bakeStatic ? i + 1 : 0;
         bakedOccluders = new List<Renderer>(occluders);
         bakedOccluderHash = hash;
         bakedOccluderSet = null;
@@ -577,10 +587,36 @@ public sealed class LedGiStage : MonoBehaviour
     /// <summary>State of the static objects when their shadows were baked (0: no shadows baked).</summary>
     public int BakedOccluderHash => bakedOccluderHash;
 
-    /// <summary>True when the light of the panel comes with the baked shadows of the static objects.</summary>
+    /// <summary>
+    /// True when the light of the panel comes with the baked shadows of the static objects. While the panels follow their
+    /// renderers this panel keeps its baked weights, unless they no longer fit the stage.
+    /// </summary>
     public bool UsesBakedStatic(Panel panel)
     {
-        return panel.staticBaked && !panelsFollowRenderers;
+        return panel.bakedPanel > 0 && panel.bakedPanel <= panels.Count && panels[panel.bakedPanel - 1] == panel
+            && (!panelsFollowRenderers || BakedWeightsFit);
+    }
+
+    /// <summary>The weights texture was baked for this number of panels, tiles and voxels.</summary>
+    public bool BakedWeightsFit
+    {
+        get
+        {
+            if (weights == null || weights.format != TextureFormat.RGBAHalf)
+                return false;
+            int columns = Mathf.Max(weightColumns, 1);
+            Vector3Int n = VoxelResolution;
+            return weights.width == TileCount * columns && weights.height == (n.x * n.y * n.z + columns - 1) / columns && GridMatchesBake;
+        }
+    }
+
+    // Which panels use their baked weights while the others follow their renderers, as one number.
+    private int BakedPanels()
+    {
+        int mask = 0;
+        for (int i = 0; i < panels.Count && i < MaxPanels && panelsFollowRenderers; i++)
+            mask |= UsesBakedStatic(panels[i]) ? 1 << i : 0;
+        return mask;
     }
 
     private int GridSignature()
@@ -856,6 +892,21 @@ public sealed class LedGiStage : MonoBehaviour
         }
     }
 
+    /// <summary>
+    /// Lowers weightColumns when one row of the weights would be wider than a texture can be (many tiles). Returns false
+    /// when the weights do not fit into one texture at all. The weights have to be baked again after a change.
+    /// </summary>
+    public bool FitWeightColumns()
+    {
+        int limit = Mathf.Min(SystemInfo.maxTextureSize, 16384); // also the limit on other devices the bake may run on
+        if (TileCount == 0)
+            return true;
+        if (TileCount * Mathf.Max(weightColumns, 1) > limit)
+            weightColumns = Mathf.Max(limit / TileCount, 1);
+        Vector3Int n = VoxelResolution;
+        return TileCount <= limit && (n.x * n.y * n.z + weightColumns - 1) / weightColumns <= limit;
+    }
+
     private void OnEnable()
     {
         Normalize();
@@ -1058,7 +1109,7 @@ public sealed class LedGiStage : MonoBehaviour
     {
         foreach (Panel panel in panels)
         {
-            if (panel.renderer == null)
+            if (panel.Anchor == null)
                 continue;
             PanelFromRenderer(panel, out Vector3 origin, out Vector3 axisX, out Vector3 axisY, out Vector3 axisZ, out Vector3 normal);
             if ((origin - panel.origin).sqrMagnitude > 1e-6f || (axisX - panel.axisX).sqrMagnitude > 1e-6f
@@ -1079,7 +1130,7 @@ public sealed class LedGiStage : MonoBehaviour
         for (int i = 0; i < panels.Count && i < MaxPanels; i++)
         {
             Panel panel = panels[i];
-            if (panel.renderer == null)
+            if (panel.Anchor == null || (bakedPanels >> i & 1) != 0) // a panel with baked shadows stays where it was baked
                 continue;
             PanelFromRenderer(panel, out Vector3 origin, out Vector3 axisX, out Vector3 axisY, out Vector3 axisZ, out Vector3 normal);
             if ((origin - panel.origin).sqrMagnitude <= 1e-10f && (axisX - panel.axisX).sqrMagnitude <= 1e-10f
@@ -1102,14 +1153,14 @@ public sealed class LedGiStage : MonoBehaviour
     {
         foreach (Panel panel in panels)
         {
-            if (panel.renderer != null)
+            if (panel.Anchor != null)
                 PanelFromRenderer(panel, out panel.origin, out panel.axisX, out panel.axisY, out panel.axisZ, out panel.normal);
         }
     }
 
     private static void PanelFromRenderer(Panel panel, out Vector3 origin, out Vector3 axisX, out Vector3 axisY, out Vector3 axisZ, out Vector3 normal)
     {
-        Transform t = panel.renderer.transform;
+        Transform t = panel.Anchor;
         axisZ = Vector3.zero;
         if (!panel.meshFit)
         {
@@ -1139,8 +1190,15 @@ public sealed class LedGiStage : MonoBehaviour
     /// </summary>
     public void FitPanelsToMeshes()
     {
+        int block = TileBlock;
         foreach (Panel panel in panels)
         {
+            if (panel.grouped)
+            {
+                if (panel.group != null)
+                    panel.group.Fit(panel, tilesX, tilesY, Mathf.Clamp(VideoHeight / 8 / block, 1, tilesY));
+                continue;
+            }
             if (panel.renderer == null)
                 continue;
             var filter = panel.renderer.GetComponent<MeshFilter>();
@@ -1230,14 +1288,24 @@ public sealed class LedGiStage : MonoBehaviour
     private bool HasMeshSamples(Panel panel)
     {
         int count = tilesX * tilesY * LedGiPanelSamples.PerTile;
-        return panel.renderer != null && panel.samplePositions != null && panel.sampleAreas != null
+        return panel.Anchor != null && panel.samplePositions != null && panel.sampleAreas != null
             && panel.samplePositions.Length == count && panel.sampleAreas.Length == count;
     }
 
+    // Pixels of the smallest copy of a panel's image that are averaged into one tile, along each side.
+    private int TileBlock => Mathf.Max(VideoWidth / 8 / tilesX, 1);
+
     private void PanelSamples(Panel panel, Vector3[] positions, Vector3[] areas, int offset)
     {
+        if (panel.grouped && !HasMeshSamples(panel))
+        {
+            // the group is gone: no light
+            Array.Clear(positions, offset, tilesX * tilesY * LedGiPanelSamples.PerTile);
+            Array.Clear(areas, offset, tilesX * tilesY * LedGiPanelSamples.PerTile);
+            return;
+        }
         if (HasMeshSamples(panel))
-            LedGiPanelSamples.ToWorld(panel.renderer.localToWorldMatrix, panel.samplePositions, panel.sampleAreas, positions, areas, offset);
+            LedGiPanelSamples.ToWorld(panel.Anchor.localToWorldMatrix, panel.samplePositions, panel.sampleAreas, positions, areas, offset);
         else
             LedGiPanelSamples.FromRectangle(panel.origin, panel.axisX, panel.axisY, panel.normal, tilesX, tilesY, positions, areas, offset);
     }
@@ -1304,7 +1372,7 @@ public sealed class LedGiStage : MonoBehaviour
             return;
         if (debugMode != 8)
             debugMode = 7;
-        if (panelsFollowRenderers != (liveWeights != null))
+        if (panelsFollowRenderers != (liveWeights != null) || (liveWeights != null && bakedPanels != BakedPanels()))
         {
             Allocate(); // switched on or off
             if (!Ready)
@@ -1379,7 +1447,7 @@ public sealed class LedGiStage : MonoBehaviour
             panels[panel].image = image;
     }
 
-    private MainTextureProperty MainTextureOf(Material material)
+    internal MainTextureProperty MainTextureOf(Material material)
     {
         if (material == null || material.shader == null)
             return default;
@@ -1409,6 +1477,16 @@ public sealed class LedGiStage : MonoBehaviour
             property.exists = true;
             property.texture = Shader.PropertyToID(name);
             property.st = Shader.PropertyToID(name + "_ST");
+        }
+        for (int i = 0; i < shader.GetPropertyCount(); i++)
+        {
+            if (shader.GetPropertyType(i) != ShaderPropertyType.Color)
+                continue;
+            bool flagged = (shader.GetPropertyFlags(i) & ShaderPropertyFlags.MainColor) != 0;
+            if (flagged || (property.color == 0 && (shader.GetPropertyName(i) == "_BaseColor" || shader.GetPropertyName(i) == "_Color")))
+                property.color = shader.GetPropertyNameId(i);
+            if (flagged)
+                break;
         }
         mainTextureProperties.Add(shader, property);
         return property;
@@ -1487,27 +1565,43 @@ public sealed class LedGiStage : MonoBehaviour
         return rt == null || rt.IsCreated();
     }
 
+    /// <summary>Draws an image (ImageReady) into some pixels of a panel's video target, times a color (linear).</summary>
+    internal void AppendImage(CommandBuffer c, RenderTexture target, Texture image, Vector4 st, Color color, RectInt pixels)
+    {
+        // the mip level that brings the image down to the target (0 for an image without mip levels)
+        float scale = Mathf.Max(image.width * Mathf.Abs(st.x) / pixels.width, image.height * Mathf.Abs(st.y) / pixels.height);
+        float lod = Mathf.Clamp(Mathf.Log(Mathf.Max(scale, 1f), 2f), 0f, Mathf.Max(image.mipmapCount - 1, 0));
+        c.SetComputeVectorParam(compute, "_ImageParams", new Vector4(lod, 0f, (float)image.wrapModeU, (float)image.wrapModeV));
+        c.SetComputeVectorParam(compute, "_ImageST", st);
+        c.SetComputeVectorParam(compute, "_ImageColor", color);
+        c.SetComputeVectorParam(compute, "_ImageCell", new Vector4(pixels.x, pixels.y, pixels.width, pixels.height));
+        c.SetComputeTextureParam(compute, kImage, "_Image", image);
+        c.SetComputeTextureParam(compute, kImage, "_Dst", target);
+        c.DispatchCompute(compute, kImage, Groups(pixels.width, 8), Groups(pixels.height, 8), 1);
+    }
+
     /// <summary>Fills the video target of every panel: with the panel's own image, or with the test pattern.</summary>
     public void AppendPattern(CommandBuffer c)
     {
         for (int i = 0; i < targets.Count; i++)
         {
+            if (panels[i].grouped)
+            {
+                if (panels[i].group != null)
+                    panels[i].group.AppendImages(c, this, targets[i].video, TileBlock * 8, GetPanelGain(i));
+                else
+                {
+                    c.SetRenderTarget(targets[i].video);
+                    c.ClearRenderTarget(false, true, Color.clear);
+                }
+                continue;
+            }
             PanelSource source = ResolvePanelSource(i);
             Texture image = source.image;
             if (image != null)
             {
                 if (ImageReady(image))
-                {
-                    // the mip level that brings the image down to the target (0 for an image without mip levels)
-                    float scale = Mathf.Max(image.width * Mathf.Abs(source.st.x) / VideoWidth,
-                        image.height * Mathf.Abs(source.st.y) / VideoHeight);
-                    float lod = Mathf.Clamp(Mathf.Log(Mathf.Max(scale, 1f), 2f), 0f, Mathf.Max(image.mipmapCount - 1, 0));
-                    c.SetComputeVectorParam(compute, "_ImageParams", new Vector4(lod, GetPanelGain(i), (float)image.wrapModeU, (float)image.wrapModeV));
-                    c.SetComputeVectorParam(compute, "_ImageST", source.st);
-                    c.SetComputeTextureParam(compute, kImage, "_Image", image);
-                    c.SetComputeTextureParam(compute, kImage, "_Dst", targets[i].video);
-                    c.DispatchCompute(compute, kImage, Groups(VideoWidth, 8), Groups(VideoHeight, 8), 1);
-                }
+                    AppendImage(c, targets[i].video, image, source.st, Color.white * GetPanelGain(i), new RectInt(0, 0, VideoWidth, VideoHeight));
                 else
                 {
                     c.SetRenderTarget(targets[i].video);
@@ -1535,7 +1629,7 @@ public sealed class LedGiStage : MonoBehaviour
                 AppendDownsample(c, t.video, t.down1);
                 AppendDownsample(c, t.down1, t.down2);
                 AppendDownsample(c, t.down2, t.down3);
-                c.SetComputeIntParam(compute, "_TileBlock", t.down3.width / tilesX);
+                c.SetComputeIntParam(compute, "_TileBlock", TileBlock);
                 c.SetComputeIntParam(compute, "_TileOffsetX", i * tilesX);
                 c.SetComputeTextureParam(compute, kTileAverage, "_Src", t.down3);
                 c.SetComputeTextureParam(compute, kTileAverage, "_Dst", tiles);
@@ -1576,6 +1670,9 @@ public sealed class LedGiStage : MonoBehaviour
                 // The weights of the panels that moved, for where they are now. The same form factors as the bake
                 // (LedGiBaker), without its fill of the voxels inside objects.
                 int voxels = VoxelResolution.x * VoxelResolution.y * VoxelResolution.z;
+                if (bakedPanels != 0 && !bakedPanelsCopied)
+                    c.CopyTexture(weights, 0, 0, liveWeights, 0, 0); // the part of the other panels is written right after
+                bakedPanelsCopied = true;
                 for (int i = 0; i < panels.Count && i < MaxPanels; i++)
                 {
                     if (!panelMoved[i])
@@ -2390,9 +2487,12 @@ public sealed class LedGiStage : MonoBehaviour
                 samplePositions = new Vector3[perPanel];
                 sampleAreas = new Vector3[perPanel];
                 samplePacked = new Vector4[perPanel * 2];
-                // Every panel is worked out once: the baked weights are not used (they may be for another layout, or missing).
+                // Every panel is worked out once: the baked weights may be for another layout, or missing. Only the panels
+                // with baked shadows take theirs, as long as they fit.
+                bakedPanels = BakedPanels();
+                bakedPanelsCopied = false;
                 for (int i = 0; i < MaxPanels; i++)
-                    panelMoved[i] = i < panels.Count;
+                    panelMoved[i] = i < panels.Count && (bakedPanels >> i & 1) == 0;
                 gridFrozen = true;
             }
             int momentSize = Mathf.Min(shadowSize, ShadowMomentSize);

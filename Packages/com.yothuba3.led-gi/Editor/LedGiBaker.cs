@@ -78,6 +78,8 @@ public static class LedGiBaker
     /// </summary>
     public static string Rebake(LedGiStage stage, string createPath = null)
     {
+        if (!stage.FitWeightColumns())
+            throw new System.InvalidOperationException("The weights do not fit into one texture: lower the tiles per panel or the resolution of the volume.");
         stage.GetPanelSamples(out Vector3[] samplePositions, out Vector3[] sampleAreas);
         var job = new Job
         {

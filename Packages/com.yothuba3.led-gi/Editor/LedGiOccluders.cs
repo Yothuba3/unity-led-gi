@@ -80,7 +80,7 @@ public sealed class LedGiOccluders : IDisposable
         }
         for (int i = 0; i < stage.panels.Count && i < LedGiStage.MaxPanels; i++)
         {
-            Renderer r = stage.panels[i].renderer;
+            Renderer r = stage.panels[i].renderer; // none for a group: its LEDs block light if they are static
             if (r != null && r.enabled && r.gameObject.activeInHierarchy && MeshOf(r) != null)
                 Add(r, FirstPanelLayer + i);
         }

@@ -1069,8 +1069,10 @@ void WeightBake(uint3 id : SV_DispatchThreadID)
 // target, which the tile colors are averaged from. The read is a filtered one, at the mip level that brings the image
 // down to the size of the target when the image has mip levels.
 Texture2D<float4> _Image;
-float4 _ImageParams; // x: mip level, y: brightness, zw: TextureWrapMode for U and V
+float4 _ImageParams; // x: mip level, zw: TextureWrapMode for U and V
 float4 _ImageST; // xy: tiling, zw: offset
+float4 _ImageColor; // multiplied onto the image, with the brightness
+float4 _ImageCell; // the pixels of the target the image fills (xy: corner, zw: size): all of it, or the tiles of one LED of a group
 
 float ImageWrap(float uv, int mode)
 {
@@ -1087,14 +1089,12 @@ float ImageWrap(float uv, int mode)
 [numthreads(8, 8, 1)]
 void Image(uint3 id : SV_DispatchThreadID)
 {
-    uint w, h;
-    _Dst.GetDimensions(w, h);
-    if (id.x >= w || id.y >= h)
+    if (any((float2)id.xy >= _ImageCell.zw))
         return;
 
-    float2 uv = (id.xy + 0.5) / float2(w, h);
+    float2 uv = (id.xy + 0.5) / _ImageCell.zw;
     uv = uv * _ImageST.xy + _ImageST.zw;
     uv = float2(ImageWrap(uv.x, (int)_ImageParams.z), ImageWrap(uv.y, (int)_ImageParams.w));
     float3 c = _Image.SampleLevel(sampler_trilinear_clamp, uv, _ImageParams.x).rgb;
-    _Dst[id.xy] = float4(max(c, 0.0) * _ImageParams.y, 1.0);
+    _Dst[id.xy + (uint2)_ImageCell.xy] = float4(max(c, 0.0) * _ImageColor.rgb, 1.0);
 }

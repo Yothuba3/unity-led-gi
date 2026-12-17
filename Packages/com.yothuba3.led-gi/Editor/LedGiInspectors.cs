@@ -295,13 +295,14 @@ public sealed class LedGiStageEditor : Editor
     };
 
     private static readonly GUIContent ShadowsLabel = new GUIContent("Shadows", "Objects block this panel's light (on surfaces and in the fog). Costs one volume and one shadow map. Off: the panel shares its volumes (two in all) with every other panel without shadows.");
-    private static readonly GUIContent BakeStaticLabel = new GUIContent("Bake Static", "The shadows of the static objects (Static > Contribute GI) are baked into this panel's weights. They cost nothing per frame, are as fine as the voxels, and work for curved panels too. With Shadows on, the shadow map then draws only the objects that were not baked. Needs Setup > Panels Follow Renderers off. Re-bake the weights after changing it.");
+    private static readonly GUIContent BakeStaticLabel = new GUIContent("Bake Static", "The shadows of the static objects (Static > Contribute GI) are baked into this panel's weights. They cost nothing per frame, are as fine as the voxels, and work for curved panels too. With Shadows on, the shadow map then draws only the objects that were not baked. The panel stays where it was baked, also with Setup > Panels Follow Renderers on. Re-bake the weights after changing it.");
     private static readonly GUIContent MovingLabel = new GUIContent("Moving", "For a panel that moves (needs Setup > Panels Follow Renderers): its light is worked out every frame from where the panel is, instead of from weights that are worked out again whenever it moves. For the voxels far from the panel its tiles are merged into fewer patches (a rectangle: Setup > Moving Panel Detail).");
     private static readonly GUIContent BrightnessLabel = new GUIContent("Brightness", "Brightness of this panel's image (0 to 1).");
     private static readonly GUIContent VoxelDetailLabel = new GUIContent("Voxel Detail", "Voxel Layout = Denser Near Panels: how much the voxels shrink near this panel (0: not at all, 1: by the full Density Near Panels). Changing it requires re-baking the weights.");
     private static readonly GUIContent RemoveLabel = new GUIContent("-", "Remove this panel from the stage (the renderer stays in the scene).");
     private static readonly GUIContent ImageLabel = new GUIContent("Image", "Image shown on this panel: a texture, or a render texture that something else draws into (a Video Player, a camera). None: the main texture of the panel's material, or the test pattern if there is none.");
     private const string RendererTip = "Renderer that shows the panel's image. With Setup > Panels Follow Renderers the panel is wherever this renderer is.";
+    private const string GroupTip = "Many LEDs that light the scene as one panel. They are set up on the group itself (Led Gi Panel Group).";
     private const string ShapeTip = "Read from the renderer's mesh (its UVs 0 to 1 are the image). Rectangle: a quad. Flat Mesh: a flat mesh that is not a plain rectangle; only the part it covers gives light. Curved: a mesh that is not flat (a bent wall, a ring, a dome); it lights from its surface and has no shadow map (Bake Static gives it shadows of the static objects).";
     private const string MapSizeTip = "Resolution of this panel's shadow map. Stage: the resolution in Shadows > Shadow Maps. Drawing the maps is the main cost of a panel that casts shadows, so a small panel can use a smaller one.";
 
@@ -351,16 +352,17 @@ public sealed class LedGiStageEditor : Editor
         {
             SerializedProperty panel = list.GetArrayElementAtIndex(i);
             bool flat = !panel.FindPropertyRelative("curved").boolValue;
+            bool group = panel.FindPropertyRelative("grouped").boolValue;
             using (new EditorGUILayout.VerticalScope(EditorStyles.helpBox))
             {
                 EditorGUI.BeginChangeCheck();
                 using (new EditorGUILayout.HorizontalScope())
                 {
                     GUILayout.Label(i.ToString(), rowLabel, GUILayout.Width(indent - 4f));
-                    using (new EditorGUI.DisabledScope(playing))
-                        EditorGUILayout.PropertyField(panel.FindPropertyRelative("renderer"), GUIContent.none, GUILayout.MinWidth(80f));
-                    Tip(RendererTip);
-                    string shape = !flat ? "Curved" : panel.FindPropertyRelative("samplePositions").arraySize > 0 ? "Flat Mesh" : "Rectangle";
+                    using (new EditorGUI.DisabledScope(playing || group))
+                        EditorGUILayout.PropertyField(panel.FindPropertyRelative(group ? "group" : "renderer"), GUIContent.none, GUILayout.MinWidth(80f));
+                    Tip(group ? GroupTip : RendererTip);
+                    string shape = group ? "Group" : !flat ? "Curved" : panel.FindPropertyRelative("samplePositions").arraySize > 0 ? "Flat Mesh" : "Rectangle";
                     GUILayout.Label(new GUIContent(shape, ShapeTip), rowMiniLabel, GUILayout.Width(58f));
                     using (new EditorGUI.DisabledScope(playing))
                     {
@@ -384,9 +386,9 @@ public sealed class LedGiStageEditor : Editor
                     }
                     rebuild |= EditorGUI.EndChangeCheck();
                     GUILayout.Space(6f);
-                    using (new EditorGUI.DisabledScope(!stage.panelsFollowRenderers))
+                    using (new EditorGUI.DisabledScope(!stage.panelsFollowRenderers || group))
                         ToggleLeft(panel.FindPropertyRelative("direct"), MovingLabel, 64f);
-                    using (new EditorGUI.DisabledScope(stage.panelsFollowRenderers || playing))
+                    using (new EditorGUI.DisabledScope(playing || group))
                         ToggleLeft(panel.FindPropertyRelative("bakeStatic"), BakeStaticLabel, 84f);
                     if (!wide) // the brightness goes on a line of its own
                     {
@@ -399,7 +401,16 @@ public sealed class LedGiStageEditor : Editor
                     EditorGUILayout.PropertyField(panel.FindPropertyRelative("brightness"), GUIContent.none, GUILayout.MinWidth(60f));
                     Tip(BrightnessLabel.tooltip);
                 }
-                using (new EditorGUILayout.HorizontalScope())
+                if (group)
+                {
+                    var owner = panel.FindPropertyRelative("group").objectReferenceValue as LedGiPanelGroup;
+                    using (new EditorGUILayout.HorizontalScope())
+                    {
+                        GUILayout.Space(indent);
+                        GUILayout.Label(owner != null ? owner.leds.Count + " LEDs, images and movement: see the group" : "The group is gone. Remove this panel.", rowMiniLabel);
+                    }
+                }
+                else using (new EditorGUILayout.HorizontalScope())
                 {
                     GUILayout.Space(indent);
                     GUILayout.Label(ImageLabel, rowLabel, GUILayout.Width(44f));
@@ -447,7 +458,9 @@ public sealed class LedGiStageEditor : Editor
                 added.FindPropertyRelative("castShadows").boolValue = true;
                 added.FindPropertyRelative("direct").boolValue = false;
                 added.FindPropertyRelative("bakeStatic").boolValue = false;
-                added.FindPropertyRelative("staticBaked").boolValue = false;
+                added.FindPropertyRelative("bakedPanel").intValue = 0;
+                added.FindPropertyRelative("group").objectReferenceValue = null;
+                added.FindPropertyRelative("grouped").boolValue = false;
                 added.FindPropertyRelative("shadowResolution").intValue = 0;
                 added.FindPropertyRelative("voxelDetail").floatValue = 1f;
                 added.FindPropertyRelative("curved").boolValue = false;
@@ -487,9 +500,9 @@ public sealed class LedGiStageEditor : Editor
     // What is wrong with the baked shadows of the static objects (null: nothing).
     private string BakeStaticProblem(LedGiStage stage)
     {
-        if (stage.panels.Exists(p => p.bakeStatic != p.staticBaked))
-            return "Bake Static was switched on or off for a panel since the weights were baked. Re-bake the weights.";
-        if (!stage.panels.Exists(p => p.staticBaked) || Application.isPlaying)
+        if (stage.panels.Exists(p => p.bakeStatic != stage.UsesBakedStatic(p)))
+            return "The shadows of the static objects are not in the light of every panel with Bake Static: it was switched on or off, or the panels, the tiles or the volume have changed since the bake. Re-bake the weights.";
+        if (!stage.panels.Exists(p => p.bakeStatic) || Application.isPlaying)
             return null;
         if (EditorApplication.timeSinceStartup - occludersChecked > 1.0)
         {
@@ -571,14 +584,12 @@ public sealed class LedGiStageEditor : Editor
                 "Sync Panels And Re-bake", "Copy the layout from the panel renderers, then bake the weights again.", !Application.isPlaying))
             rebake = 2;
 
-        if (problem == null && !follow && panelCount > 0)
+        if (problem == null && panelCount > 0)
         {
             string stale = BakeStaticProblem(stage);
             if (stale != null && LedGiInspectorUI.Warning(stale, LedGiInspectorUI.RebakeLabel, LedGiInspectorUI.RebakeTip, !Application.isPlaying))
                 rebake = rebake != 0 ? rebake : 1;
         }
-        else if (follow && stage.panels.Exists(p => p.bakeStatic))
-            EditorGUILayout.HelpBox("Panels Follow Renderers is on, so the baked weights are not used and Bake Static has no effect. The stage can do one or the other: turn it off in Setup for a layout that stays as it is.", MessageType.Info);
 
         if (LedGiInspectorUI.Section("stage.panels", "Panels"))
             rebuild |= PanelTable(stage, adaptive);

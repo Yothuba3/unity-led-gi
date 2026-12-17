@@ -186,6 +186,8 @@ The weights are saved as an asset next to the scene (`LedGi_<scene name>Weights.
 
 With baked weights, the shadows of everything that never moves (the walls, the floor, pillars) can be baked too:
 
+**Setup > Panels Follow Renderers** may be on or off here.
+
 1. Mark those objects **Static** (**Contribute GI** is the flag that counts). They need no colliders.
 2. Turn on **Panels > Bake Static** for the panels that should get them.
 3. Press **Re-bake Weights**.
@@ -201,7 +203,7 @@ With baked weights, the shadows of everything that never moves (the walls, the f
 - A wall keeps the light out of the next room to within about one voxel. Walls at least one voxel thick do this best.
 - An object whose **Cast Shadows** is Off is not baked. Only the first level of detail of a LOD Group blocks light. Objects of other scenes are not baked.
 - The inspector says when a static object was moved, added or removed since the bake. Switching a baked object off while the scene runs does not remove its shadow.
-- **Panels Follow Renderers** and Bake Static exclude each other: the first does not use the baked weights.
+- With **Panels Follow Renderers** on, a panel with Bake Static stays where it was baked and keeps its baked light, while the other panels follow. If the baked weights no longer fit the stage (a panel added, other tile counts), its light goes on without the baked shadows and the inspector asks for a re-bake.
 
 ### Inspector
 
@@ -245,6 +247,29 @@ Working out the weights of a panel again touches every voxel and every tile, in 
 Measured in the editor on an RTX 5070 Ti in the show scene with four moving rectangles (whole frame, in the Game view; compare the three with each other, the figures per scene are in [Performance](#performance)): 250 fps with the panels standing still, 200 fps moving them with weights, 240 fps moving them marked Moving. A curved panel marked Moving costs slightly more than its weights while it stands still (about 0.02 ms each), so leave the setting off for panels that do not move.
 
 Unless **Bake Static** is on, the bake of a stage holds no occlusion; shadows come from the shadow maps at runtime, so the set can move freely.
+
+### Panel groups (many LEDs)
+
+A stage holds 16 panels. For more LEDs than that (a wall of separate modules, a gallery of screens, signs of any shape) add a **Led Gi Panel Group**: all its LEDs together are one panel of the stage, and it adds no volume and no shadow map. Every LED keeps its own renderer and its own material.
+
+1. Put the LEDs below one GameObject and add **Led Gi Panel Group** to it. It finds the stage and the LEDs (renderers with the **LedGi/Led** shader, an unlit shader, or a material with emission); others are added by hand.
+2. Choose **Moves**:
+   - **Off**: the group stays where it is, and its light holds the [baked shadows](#8-bake-the-shadows-of-static-objects-optional) of the static objects. Press **Re-bake Weights** when the inspector asks for it.
+   - **On**: the group moves as one rigid object and its light follows, without shadows. The LEDs must be children of the group, and the stage needs **Panels Follow Renderers**.
+
+Each group decides for itself, so one stage can hold both kinds.
+
+- **Images** are read from the materials every frame: the emission of a material that glows, otherwise its main texture times its main color (a plain color without a texture). Values set with a `MaterialPropertyBlock` count too. An LED can also have an **Image** and a **Brightness** of its own.
+- **A shader that makes its image itself** (an animated pattern) needs a pass named `LedGiImage` that draws the same image for the light. `Shaders/LedGiImagePass.hlsl` shows how, and `Assets/_LedGi/Demo/Shaders/LedGiGroupPattern.shader` is an example.
+- **Tiles** are shared out by size: the LEDs of a group divide the tiles of one panel (**Setup > Tiles Per Panel** of the stage), at least one for each. The inspector shows how many each LED has; **Tiles** on an LED sets them by hand. More tiles per panel show finer detail and cost memory for every panel of the stage.
+- **Two-Sided** makes an LED light both ways, for twice the tiles.
+- UVs may repeat or cover only a part of the image. Where parts of one mesh overlap in UV space only the first gives light; the inspector warns about it.
+- The LEDs of a group block the light of other panels only if they are marked Static (baked) or through the shadow maps of other panels.
+- A large flat LED that needs sharp or moving shadows is better off as a panel of its own.
+
+From a script: fill `leds`, set `stage` and `moves`, then call `LedGiPanelGroup.Apply()`.
+
+The demo scene `LedGiGroup` has 40 LEDs on the walls and a ring of 20 that turns. One update of its stage takes about 1.2 ms in the editor on an RTX 5070 Ti, CPU and GPU together.
 
 ### LED bars
 
@@ -363,6 +388,7 @@ The larger demo scenes are in the Unity project of this repository, not in the p
 | `Assets/_LedGi/Demo/Scenes/LedGiSet.unity` | Three panels and a stage set, with shadows and fog. Enter play mode to move the set and some props |
 | `Assets/_LedGi/Demo/Scenes/LedGiArena.unity` | Arena-sized box (70 x 22 x 100 m) with a stage, stands, an audience of about 5,000 and LED bars on the ceiling and along the stands. In play mode some objects and a point light fly around |
 | `Assets/_LedGi/Demo/Scenes/LedGiBars.unity` | A corridor lit by LED bars only |
+| `Assets/_LedGi/Demo/Scenes/LedGiGroup.unity` | 60 LEDs in two [panel groups](#panel-groups-many-leds): on the walls of two rooms with baked shadows, and in a ring that turns in play mode |
 | `Assets/_LedGi/Demo/Scenes/LedGiShow.unity` | The arena as a show, with LED bars, spot beams and fog: 13 panels that follow their renderers, among them a ring, a hexagon, a bent wall, a twisted ribbon and four rectangles marked **Moving**. To move those four, enable the `LedGiKineticPanels` component on the `KineticPanels` object and enter play mode |
 
 The scenes run in the editor as they are; play mode is only needed for the motion.
