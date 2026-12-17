@@ -8,6 +8,7 @@
 - **LED bars** belong to one stage (a parent, or the one with the same volume), and several bars components show their own colors.
 - **Weight Columns** is lowered automatically when the weights would be wider than a texture can be.
 - **Weight baking** casts no rays when no occlusion is baked, so it is faster. The weights are the same as before.
+- **Shadows > Auto Render off** no longer halves the light while no script has drawn a shadow mask.
 - **Surface Cache GI.** From Unity 6.7 (URP 17.7), `LedGi/Surface` adds the indirect light of Surface Cache GI to the LED light, and has a Meta pass so that Surface Cache GI takes its materials into account. In older Unity versions the shader gives the same picture as before.
 
 ## [0.2.0] - 2026-12-10

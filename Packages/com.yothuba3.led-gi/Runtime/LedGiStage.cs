@@ -1057,13 +1057,20 @@ public sealed class LedGiStage : MonoBehaviour
     }
 #endif
 
+    private static readonly int ShadowMaskId = Shader.PropertyToID("_LedGiShadowMask");
+
     /// <summary>
     /// Renders the screen-space shadow mask (Receiver Mode 7) and marches the fog for the camera that is about to render.
     /// Both only need the scene depth, so they run before the camera; the fog is added to the camera color by a render pass.
     /// </summary>
     private void OnBeginCameraRendering(ScriptableRenderContext context, Camera cam)
     {
-        if (!AutoCameraPasses || !Ready || shadowMaps == null || !LedGiStages.DrivesGlobals(this))
+        if (!Ready || !LedGiStages.DrivesGlobals(this))
+            return;
+        // A texture nobody has set reads as gray, which would halve the light: no mask means no shadows.
+        if (Shader.GetGlobalTexture(ShadowMaskId) == null)
+            Shader.SetGlobalTexture(ShadowMaskId, Texture2D.whiteTexture);
+        if (!AutoCameraPasses || shadowMaps == null)
             return;
         bool handled = cam.cameraType == CameraType.Game || cam.cameraType == CameraType.SceneView;
         if (LedGiStages.Lit.Count > 1 && (autoShadowMask || !handled))
@@ -2580,7 +2587,7 @@ public sealed class LedGiStage : MonoBehaviour
         c.SetGlobalVector("_LedGiMaskDepthSize", new Vector4(maskDepth.width, maskDepth.height, 1f / maskDepth.width, 1f / maskDepth.height));
         c.DrawProcedural(Matrix4x4.identity, fogMaterial, debugMode == 8 ? RatioPass : MaskPass, MeshTopology.Triangles, 3, 1);
         AppendMaskBlur(c, maskA, maskB);
-        c.SetGlobalTexture("_LedGiShadowMask", maskA);
+        c.SetGlobalTexture(ShadowMaskId, maskA);
         c.SetGlobalVector("_LedGiShadowMaskSize", new Vector4(maskA.width, maskA.height, 1f / maskA.width, 1f / maskA.height));
         AppendOtherStages(c, cam, !drawDepth);
     }

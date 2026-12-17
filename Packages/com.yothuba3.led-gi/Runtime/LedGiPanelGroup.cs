@@ -373,6 +373,7 @@ public sealed class LedGiPanelGroup : MonoBehaviour
                 return false;
             tile *= 1.03f;
         }
+        Grow(surfaces, sizes, places, tilesX, tilesY);
         for (int i = 0; i < sizes.Length; i++)
         {
             Cell cell = cells[i];
@@ -380,6 +381,44 @@ public sealed class LedGiPanelGroup : MonoBehaviour
             cells[i] = cell;
         }
         return true;
+    }
+
+    // Hands out the tiles that are left over: one more at a time to the side whose tiles are the largest (m).
+    private void Grow(Surface[] surfaces, Vector2Int[] sizes, Vector2Int[] places, int tilesX, int tilesY)
+    {
+        var full = new bool[sizes.Length * 2]; // U and V of every cell: set by hand, or no room for more
+        for (int i = 0; i < sizes.Length; i++)
+        {
+            Vector2Int own = leds[cells[i].led].tiles;
+            full[i * 2] = own.x > 0;
+            full[i * 2 + 1] = own.y > 0;
+        }
+        var moved = new Vector2Int[places.Length];
+        while (true)
+        {
+            int best = -1;
+            float largest = 0f;
+            for (int k = 0; k < full.Length; k++)
+            {
+                Surface s = surfaces[cells[k / 2].led];
+                float tile = k % 2 == 0 ? s.width / sizes[k / 2].x : s.height / sizes[k / 2].y;
+                if (full[k] || tile <= largest)
+                    continue;
+                best = k;
+                largest = tile;
+            }
+            if (best < 0)
+                return;
+            Vector2Int before = sizes[best / 2];
+            sizes[best / 2] += best % 2 == 0 ? Vector2Int.right : Vector2Int.up;
+            if (Pack(sizes, moved, tilesX, tilesY))
+                moved.CopyTo(places, 0);
+            else
+            {
+                sizes[best / 2] = before;
+                full[best] = true;
+            }
+        }
     }
 
     // Puts rectangles into a grid without overlaps, the tallest first, each as low as it fits.
