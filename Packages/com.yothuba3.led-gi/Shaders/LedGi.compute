@@ -4,6 +4,7 @@
 //  TileAverage  : exact average of block x block pixels into one tile color
 //  VolumeUpdate : sums baked weights x tile colors and writes the L1 spherical harmonics volume
 //  VolumeMerge  : experiment: sums the per-panel volumes (and the bar volume) into one merged volume
+//  VolumeShare  : several stages at once: the same sum, written into the 3D texture the stages share
 //  FogInject    : froxel fog: light scattered in each cell of a camera-aligned grid (per-panel volumes x shadow maps,
 //                 plus the regular point and spot lights)
 //  FogIntegrate : froxel fog: accumulates the scattered light along the view direction
@@ -12,6 +13,7 @@
 #pragma kernel TileAverage
 #pragma kernel VolumeUpdate
 #pragma kernel VolumeMerge
+#pragma kernel VolumeShare
 #pragma kernel FogInject
 #pragma kernel WeightBake
 #pragma kernel ShadowMoments
@@ -600,6 +602,66 @@ void VolumeMerge(uint3 id : SV_DispatchThreadID)
     _ShR[id] = r;
     _ShG[id] = g;
     _ShB[id] = b;
+}
+
+// Several stages at once (LedGiStages): a stage that is not the main one writes its light into its two blocks of the
+// shared texture. Front: the sum of every panel, mirrored behind each of them by the bake, so a read next to a panel does
+// not mix in the darkness behind it. Behind: each panel left out of the voxels behind it, read by the points that lie
+// behind one of the panels (LedGiStageBehind in LedGiLighting.hlsl).
+int _ShareOwn;                         // panels with a volume of their own (the panels that cast shadows)
+float4 _SharePlanes[FOG_MAX_PANELS];   // their planes. xyz: normal of the emitting side, w: -dot(normal, point on the panel)
+float4 _ShareFront;                    // xyz: first voxel of each block
+float4 _ShareBehind;
+
+[numthreads(4, 4, 4)]
+void VolumeShare(uint3 id : SV_DispatchThreadID)
+{
+    if (id.x >= (uint)_VolSizeX || id.y >= (uint)_VolSizeY || id.z >= (uint)_VolSizeZ)
+        return;
+
+    float3 center = float3(_VoxelCenters[id.x].x, _VoxelCenters[id.y].y, _VoxelCenters[id.z].z);
+    float4 r = 0.0, g = 0.0, b = 0.0;
+    float4 behindR = 0.0, behindG = 0.0, behindB = 0.0;
+    for (int p = 0; p < _MergeCount; p++)
+    {
+        int4 at = int4(id.x + p * _VolSizeX, id.y, id.z, 0);
+        float4 pr = _AtlasR.Load(at), pg = _AtlasG.Load(at), pb = _AtlasB.Load(at);
+        r += pr;
+        g += pg;
+        b += pb;
+        if (p < _ShareOwn)
+        {
+            float keep = dot(_SharePlanes[p].xyz, center) + _SharePlanes[p].w >= 0.0 ? 1.0 : 0.0;
+            behindR += pr * keep;
+            behindG += pg * keep;
+            behindB += pb * keep;
+        }
+        else
+        {
+            // the second of the two volumes the panels without shadow maps share
+            at.x += _VolSizeX;
+            behindR += _AtlasR.Load(at);
+            behindG += _AtlasG.Load(at);
+            behindB += _AtlasB.Load(at);
+        }
+    }
+    if (_MergeBars != 0)
+    {
+        float4 barR = _BarR.Load(int4(id, 0)), barG = _BarG.Load(int4(id, 0)), barB = _BarB.Load(int4(id, 0));
+        r += barR;
+        g += barG;
+        b += barB;
+        behindR += barR;
+        behindG += barG;
+        behindB += barB;
+    }
+    uint3 front = id + (uint3)_ShareFront.xyz, behind = id + (uint3)_ShareBehind.xyz;
+    _ShR[front] = r;
+    _ShG[front] = g;
+    _ShB[front] = b;
+    _ShR[behind] = behindR;
+    _ShG[behind] = behindG;
+    _ShB[behind] = behindB;
 }
 
 // ---- Froxel fog ----

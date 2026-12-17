@@ -52,9 +52,9 @@ public sealed class LedGiPanelGroupEditor : Editor
         // --- what is missing, each with the button that fixes it
         if (stage == null)
         {
-            if (LedGiInspectorUI.Warning("The group has no stage to light the scene with.", "Find Stage", "Use the first Led Gi Stage of the scene."))
+            if (LedGiInspectorUI.Warning("The group has no stage to light the scene with.", "Find Stage", "Use the Led Gi Stage whose volume the group lies in, or else the first one of the scene."))
             {
-                P("stage").objectReferenceValue = FindFirstObjectByType<LedGiStage>();
+                P("stage").objectReferenceValue = LedGiStage.StageOf((LedGiPanelGroup)target);
                 apply = true;
             }
         }

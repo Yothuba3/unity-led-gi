@@ -216,6 +216,7 @@ The header shows what the current settings cost: tile count, voxel count, size o
 - **Lighting > Receiver Mode**: how surfaces read the LED light and its shadows: per-panel volumes with the shadow mask, or the merged volume with the shadow ratio (step 6 of [How it works](#how-it-works)). The fog is not affected by this setting.
 - **Shadows**: the shadow maps and the screen-space pass.
 - **Fog**: turn on **Enabled** and it is added to every camera. The fog exists inside the irradiance volume only. The grid size, the regular lights and the spot beams are set here.
+- **Several Stages**: which stage is the main one, and where the light of each ends (see [Several stages](#several-stages-one-per-room)).
 - **Setup**: volume bounds and resolution, voxel layout, tile counts, and whether the panels follow their renderers.
 - **Gizmos**: volume bounds, voxels, tiles and shadow frustums in the Scene view.
 
@@ -270,6 +271,19 @@ Each group decides for itself, so one stage can hold both kinds.
 From a script: fill `leds`, set `stage` and `moves`, then call `LedGiPanelGroup.Apply()`.
 
 The demo scene `LedGiGroup` has 40 LEDs on the walls and a ring of 20 that turns. One update of its stage takes about 1.2 ms in the editor on an RTX 5070 Ti, CPU and GPU together.
+
+### Several stages (one per room)
+
+Up to 8 stages can light a scene at once, for example one per room of an exhibition, each with its own panels, tiles and volume. Nothing has to be switched on: as soon as a second stage is active the surfaces add up the light of all of them. With one active stage everything works as before.
+
+- **Each stage lights what lies inside its volume.** Make the volume reach the walls, the floor and the ceiling of its room (surfaces up to 5 cm outside are still lit). A wall on the border of two volumes belongs to the side it faces, so light does not pass through it.
+- **Passages**: let the volumes of two rooms overlap where they join, and set **Several Stages > Fade** of both to the length of the overlap, on the faces that cut through the passage. The light then goes over from one room to the other. Leave the fade at 0 where the volume ends at a wall.
+- **The main stage**: shadow maps and fog are drawn for one stage only, the one with the highest **Several Stages > Priority** (with equal priorities the first one in the Hierarchy). The other stages light the scene without them. Turn on **Panels > Bake Static** for their panels, so that their light holds the [baked shadows](#8-bake-the-shadows-of-static-objects-optional) of the static objects; shadows of moving objects show on the main stage only. The priority can be changed from a script, for example to the room the visitor is in. `LedGiStage.MainStage` and `LedGiStage.LitStages` tell which stages are lit.
+- **Receiver Mode**: the other stages are always read as one merged volume each, whatever their mode.
+- **Switching stages off** (the rooms that are far away): turn on **End At Volume When Alone** for every stage. Without it, the last one left lights the other rooms again, because the light of a single stage does not end at its volume.
+- **LED bars** belong to the stage they are a child of, or else to the one with the same volume. The bars of a stage that is not the main one need that stage's Min, Size and Resolution.
+
+The inspector of each stage says which role it has. Measured in the editor on an RTX 5070 Ti with rooms of one panel and 3,600 voxels: updating 1, 2, 4 and 8 stages takes 0.15, 0.28, 0.67 and 1.2 ms (CPU and GPU together). Drawing a view of one room at 1920 x 1080 takes 1.0 ms with one stage and 1.5 ms with 8.
 
 ### LED bars
 
@@ -598,6 +612,7 @@ In the package (`Packages/com.yothuba3.led-gi`):
 |---|---|
 | `Runtime/LedGiStage.cs` | Tile averages, volume update, shadow maps, screen-space shadows and fog (one or more panels) |
 | `Runtime/LedGiPanelSamples.cs` | The points a panel gives light from, read from its mesh |
+| `Runtime/LedGiStages.cs` | Several stages at once: which one is the main stage, and the 3D texture the others share |
 | `Runtime/LedGiVoxelGrid.cs` | Where the voxels are (uniform, or denser near the panels) |
 | `Runtime/LedGiBars.cs` | LED bars |
 | `Runtime/LedGiFogPass.cs` | The pass that adds the fog and the beams to the camera |
@@ -629,7 +644,7 @@ In the demo project (`Assets/_LedGi`):
 - In the deferred rendering paths the surface shader of the package is drawn after the deferred lighting, as a forward-only object.
 - Only the light that arrives straight from the panels is computed. Light bounced off the set or the floor is not. From Unity 6.7, Surface Cache GI can add the bounced light of the other lights, not of the panels.
 - The weights are large. The texture data is voxels x tiles x 8 bytes (about 47 MB for the set scene, 37 MB for the arena); the asset files are about twice that on disk.
-- Up to 16 panels. The shadow mask mode shadows the first 3 that cast shadows; the shadow ratio mode shadows all of them.
+- Up to 16 panels per stage, and up to 8 stages at once. Only the main stage has shadow maps and fog (see [Several stages](#several-stages-one-per-room)). The shadow mask mode shadows the first 3 that cast shadows; the shadow ratio mode shadows all of them.
 - A panel blocks the light of the other panels only where both are flat; a curved panel neither blocks nor is blocked this way.
 - LED bars have no shadows, and their weights grow quickly with the number of segments (over 400 MB on disk for the arena).
 - The regular lights cast no shadows in the fog grid. The beams of the spot lights do, from the shadow maps URP draws for them, so the light needs shadows enabled and must lie within the shadow distance of the URP asset.

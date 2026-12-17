@@ -74,6 +74,10 @@ public sealed class LedGiBarsEditor : Editor
         if (bars.screen && (LedGiInspectorUI.IsZero(bars.screenAxisX) || LedGiInspectorUI.IsZero(bars.screenAxisY) || LedGiInspectorUI.IsZero(bars.screenNormal)))
             LedGiInspectorUI.Warning("The screen has a zero-length edge or normal, so it gives no light. Set Axis X, Axis Y and Normal in Setup.");
 
+        LedGiStage own = bars.Stage;
+        if (bars.Ready && own != null && own != LedGiStage.MainStage && own.isActiveAndEnabled && LedGiStage.LitStages.Count > 1 && !bars.FitsStage)
+            LedGiInspectorUI.Warning("The bars give no light: they belong to the stage \"" + own.name + "\", which is not the main stage, and their volume differs from the stage's. Set Min, Size and Resolution (Setup) to the stage's values and bake again.");
+
         if (LedGiInspectorUI.Section("bars.pattern", "Pattern"))
         {
             SerializedProperty pattern = P("patternMode");

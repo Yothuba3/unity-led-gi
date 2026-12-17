@@ -522,6 +522,39 @@ public sealed class LedGiStageEditor : Editor
         return grid.MinCell[axis].ToString("0.00") + "-" + grid.MaxCell[axis].ToString("0.00");
     }
 
+    // Several active stages: which one draws its shadow maps and its fog, and what the others do without.
+    private static void StageRole(LedGiStage stage, int casters)
+    {
+        IReadOnlyList<LedGiStage> lit = LedGiStage.LitStages;
+        if (!stage.Ready || lit.Count < 2)
+            return;
+        LedGiStage main = LedGiStage.MainStage;
+        if (stage == main)
+        {
+            EditorGUILayout.HelpBox("Main stage of " + lit.Count + " active stages: its shadow maps and its fog are drawn. The light of every stage ends at the faces of its volume.", MessageType.Info);
+            return;
+        }
+        bool shown = false;
+        foreach (LedGiStage s in lit)
+            shown |= s == stage;
+        if (!shown)
+        {
+            LedGiInspectorUI.Warning("This stage gives no light: " + lit.Count + " stages are lit already. At most " + LedGiStage.MaxStages
+                + " can light the scene together, and their volumes have to fit into one 3D texture. Disable a stage, raise the Priority of this one or lower the Resolution of the volumes.");
+            return;
+        }
+        int unbaked = 0;
+        foreach (LedGiStage.Panel panel in stage.panels)
+            unbaked += panel.CastsShadows && !stage.UsesBakedStatic(panel) ? 1 : 0;
+        string text = "One of " + lit.Count + " active stages. The main one is \"" + main.name + "\" (see Several Stages > Priority). This stage lights what lies inside its volume, without shadow maps"
+            + (stage.fog ? " and without its fog." : ".");
+        if (unbaked > 0)
+            text += " The light of " + unbaked + (unbaked == 1 ? " panel" : " panels") + " passes through objects: turn on Bake Static (Panels) for the shadows of the static ones.";
+        EditorGUILayout.HelpBox(text, MessageType.Info);
+        if (GUILayout.Button(new GUIContent("Select Main Stage")))
+            Selection.activeObject = main.gameObject;
+    }
+
     public override void OnInspectorGUI()
     {
         var stage = (LedGiStage)target;
@@ -552,7 +585,8 @@ public sealed class LedGiStageEditor : Editor
                 : LedGiInspectorUI.VoxelStat(stage.volumeSize, res, "  x " + volumes + (volumes == 1 ? " volume" : " volumes")),
             LedGiInspectorUI.WeightStat(stage.weights, voxels, tiles),
             casters == 0 ? "<b>Shadow maps</b>  none (no panel casts shadows)"
-                : "<b>Shadow maps</b>  " + ShadowMapStat(stage) + (stage.renderShadowMaps ? " (rendered every update)" : " (not updated)"),
+                : "<b>Shadow maps</b>  " + ShadowMapStat(stage) + (LedGiStage.LitStages.Count > 1 && stage != LedGiStage.MainStage ? " (not drawn: not the main stage)"
+                    : stage.renderShadowMaps ? " (rendered every update)" : " (not updated)"),
         };
         LedGiInspectorUI.Stats(stats.ToArray());
 
@@ -590,6 +624,8 @@ public sealed class LedGiStageEditor : Editor
             if (stale != null && LedGiInspectorUI.Warning(stale, LedGiInspectorUI.RebakeLabel, LedGiInspectorUI.RebakeTip, !Application.isPlaying))
                 rebake = rebake != 0 ? rebake : 1;
         }
+
+        StageRole(stage, casters);
 
         if (LedGiInspectorUI.Section("stage.panels", "Panels"))
             rebuild |= PanelTable(stage, adaptive);
@@ -671,6 +707,15 @@ public sealed class LedGiStageEditor : Editor
                     }
                 }
             }
+        }
+
+        if (LedGiInspectorUI.Section("stage.several", "Several Stages", LedGiStage.LitStages.Count > 1))
+        {
+            EditorGUILayout.HelpBox("Used while several stages are active, for example one per room. Each then lights what lies inside its volume.", MessageType.None);
+            LedGiInspectorUI.Field(P("priority"));
+            LedGiInspectorUI.Field(P("fadeMin"), "Fade At Lower Faces");
+            LedGiInspectorUI.Field(P("fadeMax"), "Fade At Upper Faces");
+            LedGiInspectorUI.Field(P("alwaysEndAtVolume"), "End At Volume When Alone");
         }
 
         if (LedGiInspectorUI.Section("stage.setup", "Setup (baked layout)", false))

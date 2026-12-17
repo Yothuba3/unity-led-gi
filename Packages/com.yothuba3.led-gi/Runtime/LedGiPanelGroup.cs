@@ -144,7 +144,7 @@ public sealed class LedGiPanelGroup : MonoBehaviour
 #if UNITY_EDITOR
     private void Reset()
     {
-        stage = FindFirstObjectByType<LedGiStage>();
+        stage = LedGiStage.StageOf(this);
         AddChildren();
     }
 #endif

@@ -53,19 +53,63 @@ public sealed class LedGiBars : MonoBehaviour
     {
         if (!addToStage)
             return null;
-        if (linkedStage == null && !stageSearched)
-        {
-            linkedStage = GetComponentInParent<LedGiStage>();
-            if (linkedStage == null)
-                linkedStage = FindFirstObjectByType<LedGiStage>();
-            stageSearched = true;
-        }
-        LedGiStage stage = linkedStage;
+        LedGiStage stage = Stage;
         if (stage == null || stage.voxelLayout != LedGiStage.VoxelLayout.DenserNearPanels || stage.volumeMin != volumeMin
             || stage.volumeSize != volumeSize || stage.volumeResolution != volumeResolution)
             return null;
         return stage.Grid;
     }
+
+    /// <summary>
+    /// The stage the bars are added to: a parent, else the one whose volume is the same box, else the first one of the
+    /// scene. Null: there is none, or the bars light the scene by themselves.
+    /// </summary>
+    public LedGiStage Stage
+    {
+        get
+        {
+            if (!addToStage)
+                return null;
+            if (linkedStage == null && !stageSearched)
+            {
+                linkedStage = GetComponentInParent<LedGiStage>();
+                if (linkedStage == null)
+                {
+                    foreach (LedGiStage s in FindObjectsByType<LedGiStage>(FindObjectsSortMode.InstanceID))
+                    {
+                        if (s.volumeMin == volumeMin && s.volumeSize == volumeSize)
+                        {
+                            linkedStage = s;
+                            break;
+                        }
+                    }
+                }
+                if (linkedStage == null)
+                    linkedStage = FindFirstObjectByType<LedGiStage>();
+                stageSearched = true;
+            }
+            return linkedStage;
+        }
+    }
+
+    /// <summary>The voxels of the bars are the stage's voxels, so a stage that is not the main one can add their light to its own.</summary>
+    public bool FitsStage
+    {
+        get
+        {
+            LedGiStage stage = Stage;
+            return stage != null && stage.volumeMin == volumeMin && stage.volumeSize == volumeSize
+                && stage.VoxelResolution == VoxelResolution && stage.Grid.Hash == bakedGridHash;
+        }
+    }
+
+    internal RenderTexture VolumeR => shR;
+    internal RenderTexture VolumeG => shG;
+    internal RenderTexture VolumeB => shB;
+
+    [System.NonSerialized] private bool drivesGlobals; // this component wrote _LedGiBarParams last time
+    private readonly List<Renderer> ownRenderers = new List<Renderer>(); // the tube meshes under this component
+    private MaterialPropertyBlock ownBlock; // set while each component gives its meshes its own colors
 
     [System.NonSerialized] private LedGiStage linkedStage;
     [System.NonSerialized] private bool stageSearched;
@@ -227,14 +271,25 @@ public sealed class LedGiBars : MonoBehaviour
 
     private void OnEnable()
     {
+        LedGiStages.Add(this);
         Allocate();
         UpdateNow();
     }
 
     private void OnDisable()
     {
+        LedGiStages.Remove(this);
         if (addToStage)
-            Shader.SetGlobalVector("_LedGiBarParams", Vector4.zero);
+            ClearGlobals();
+        if (ownBlock != null)
+        {
+            foreach (Renderer r in ownRenderers)
+            {
+                if (r != null)
+                    r.SetPropertyBlock(null);
+            }
+        }
+        ownBlock = null;
         Release();
 #if UNITY_EDITOR
         gizmoReadback.Clear();
@@ -311,11 +366,12 @@ public sealed class LedGiBars : MonoBehaviour
         colors.SetPixels(colorData);
         colors.Apply(false, false);
         Shader.SetGlobalTexture("_LedGiBarColors", colors);
+        SetOwnColors();
         if (!Ready)
         {
             // The weights do not fit the current settings: turn the light off instead of showing a stale volume.
             if (addToStage)
-                Shader.SetGlobalVector("_LedGiBarParams", Vector4.zero);
+                ClearGlobals();
             else
                 Shader.SetGlobalVector("_LedGiParams", new Vector4(intensity, normalBias, 3f, 0f));
             return;
@@ -370,6 +426,11 @@ public sealed class LedGiBars : MonoBehaviour
         cmd.DispatchCompute(compute, kVolumeUpdate, Groups(VoxelResolution.x), Groups(VoxelResolution.y), Groups(VoxelResolution.z));
         Graphics.ExecuteCommandBuffer(cmd);
 
+        if (addToStage && !LedGiStages.AddToMain(this))
+        {
+            ClearGlobals(); // their stage adds them to its own light (LedGiStage.AppendShare)
+            return;
+        }
         if (addToStage)
         {
             // The stage owns the main volume; the bars go to their own volume, which receivers and the fog add on top.
@@ -381,6 +442,7 @@ public sealed class LedGiBars : MonoBehaviour
             // z: the bar volume uses the stage's voxel positions (denser near the panels)
             Shader.SetGlobalVector("_LedGiBarParams", new Vector4(debugMode == 3 ? 0f : 1f, normalBias, bakedGridHash != 0 ? 1f : 0f, 0f));
             StageGridHash = bakedGridHash;
+            drivesGlobals = true;
             return;
         }
         // Without a stage the bars drive receiver mode 8 by themselves: their volume is the merged volume and the
@@ -397,6 +459,35 @@ public sealed class LedGiBars : MonoBehaviour
         Shader.SetGlobalVector("_LedGiVolMin", volumeMin);
         Shader.SetGlobalVector("_LedGiVolInvSize", new Vector4(1f / volumeSize.x, 1f / volumeSize.y, 1f / volumeSize.z, 0f));
         Shader.SetGlobalVector("_LedGiParams", new Vector4(intensity, normalBias, debugMode == 3 ? 3f : 8f, 0f));
+    }
+
+    // The bars were added to the main stage and are not any more.
+    private void ClearGlobals()
+    {
+        if (drivesGlobals)
+            Shader.SetGlobalVector("_LedGiBarParams", Vector4.zero);
+        drivesGlobals = false;
+    }
+
+    // With several bars components the mesh of each needs its own colors.
+    private void SetOwnColors()
+    {
+        if (!LedGiStages.SeveralBars && ownBlock == null)
+            return;
+        if (ownBlock == null)
+        {
+            ownBlock = new MaterialPropertyBlock();
+            GetComponentsInChildren(true, ownRenderers);
+            ownRenderers.RemoveAll(r => r.sharedMaterial == null || r.sharedMaterial.shader.name != "LedGi/Bar");
+        }
+        foreach (Renderer r in ownRenderers)
+        {
+            if (r == null)
+                continue;
+            r.GetPropertyBlock(ownBlock);
+            ownBlock.SetTexture("_LedGiBarColors", colors);
+            r.SetPropertyBlock(ownBlock);
+        }
     }
 
     private void AppendDownsample(RenderTexture src, RenderTexture dst)
