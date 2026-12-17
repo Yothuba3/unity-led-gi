@@ -28,3 +28,9 @@ crashlytics-build.properties
 /Assets/_LedGi/Dev.meta
 /Assets/_LedGi/Demo/Scenes/LedGiSetRec.unity
 /Assets/_LedGi/Demo/Scenes/LedGiSetRec.unity.meta
+
+# Suiro gallery: scenes, meshes, materials and weights made by Tools > LedGi > Build Suiro Gallery (about 1 GB)
+/Assets/Suiro/Generated/
+/Assets/Suiro/Generated.meta
+/Assets/_LedGi/Suiro/Generated/
+/Assets/_LedGi/Suiro/Generated.meta
