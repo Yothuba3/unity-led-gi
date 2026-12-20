@@ -18,11 +18,15 @@ The **Samples** tab of the package in the Package Manager has a small scene set 
 
 For a player build, add `Hidden/LedGi/Depth` and `Hidden/LedGi/Fog` to **Project Settings > Graphics > Always Included Shaders**.
 
+## Shadows of moving objects, for LEDs of any shape
+
+The shadow maps of an area need flat panels. **Led Gi Traced Shadows** (one component for the whole scene) gives the shadows of the objects listed in **Movers** for any panels, also curved ones, panel groups and panels that move: every pixel sends a few rays to the tiles that light it the most, through the ray tracing hardware of the GPU if it has one and through voxels if not. What stands still is baked into the weights with **Bake Static**, or blocks by rays too with **Building** (ray tracing hardware only, play mode). The surfaces need nothing: `LedGiSampleLight` multiplies the result in. The light of LED bars is dimmed with that of the panels.
+
 ## Contents
 
 | Folder | Contents |
 |---|---|
-| `Runtime/` | `LedGiArea` (panels, volume, shadows, fog), `LedGiPanelGroup` (many LEDs as one panel), `LedGiBars` (LED bars) and what they use |
+| `Runtime/` | `LedGiArea` (panels, volume, shadows, fog), `LedGiPanelGroup` (many LEDs as one panel), `LedGiBars` (LED bars), `LedGiTracedShadows` (shadows by rays) and what they use |
 | `Shaders/` | The compute shader, the receiver functions (`LedGiLighting.hlsl`), the sub graphs for Shader Graph, the sample surface shader and the shaders of the panels and bars |
 | `Editor/` | Inspectors and weight baking (`LedGiBaker`) |
 | `Samples~/` | The Basic Stage sample |
