@@ -1,0 +1,10 @@
+// The rays of LedGiTracedShadows.compute, answered by the ray tracing hardware (RayQuery). A file of its own, because
+// "require" holds for a whole file: GPUs without the hardware never load this one.
+#pragma kernel Trace
+#pragma multi_compile_local __ LEDGI_TRACED_MANY_TILES LEDGI_TRACED_MOST_TILES
+#pragma only_renderers d3d11 vulkan ps5 xboxseries
+#pragma require inlineraytracing
+#pragma use_dxc
+#define LEDGI_TRACED_HARDWARE
+#include "UnityRayQuery.cginc"
+#include "LedGiTracedShadows.hlsl"
