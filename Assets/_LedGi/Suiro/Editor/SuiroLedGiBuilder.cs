@@ -20,6 +20,7 @@ public static class SuiroLedGiBuilder
     private const string SourceRoot = "Assets/Suiro/Generated";
     private const string Output = "Assets/_LedGi/Suiro/Generated";
     private const string ScenePath = Output + "/SuiroLedGi.unity";
+    private const string PlayerFolder = "Builds/Suiro";
     private static readonly string[] Receivers = { "Marble", "Oak", "Concrete", "Steel", "Joint", "Brass", "Alloy", "Slate", "Chalk" };
 
     /// <summary>Settings of one room. The volume is the box around the room, made longer where a passage leaves it.</summary>
@@ -86,11 +87,91 @@ public static class SuiroLedGiBuilder
             EditorUtility.ClearProgressBar();
         }
         root.AddComponent<SuiroShow>();
+        AddTracedShadows(gallery);
         gallery.UpdateNow();
         EditorSceneManager.MarkSceneDirty(scene);
         EditorSceneManager.SaveScene(scene, ScenePath);
         AssetDatabase.SaveAssets();
         return log.ToString();
+    }
+
+    [MenuItem("Tools/LedGi/Add Traced Shadows to Suiro")]
+    private static void AddTracedShadowsMenu()
+    {
+        var gallery = UnityEngine.Object.FindFirstObjectByType<SuiroLedGi>();
+        if (gallery == null)
+        {
+            Debug.LogError("Open " + ScenePath + " first (Tools > LedGi > Build Suiro Gallery (LED GI) makes it).");
+            return;
+        }
+        AddTracedShadows(gallery);
+        EditorSceneManager.MarkSceneDirty(gallery.gameObject.scene);
+    }
+
+    /// <summary>For -batchmode -executeMethod: adds the shadows and the walking people to the scene that was built before.</summary>
+    public static void AddTracedShadowsBatch()
+    {
+        EditorSceneManager.OpenScene(ScenePath, OpenSceneMode.Single);
+        AddTracedShadowsMenu();
+        EditorSceneManager.SaveOpenScenes();
+        AssetDatabase.SaveAssets();
+    }
+
+    // Shadows of moving objects (LedGiTracedShadows), and people who cast them.
+    private static void AddTracedShadows(SuiroLedGi gallery)
+    {
+        const string folder = LedGiPackage.Root + "/Shaders/";
+        GameObjectUtility.RemoveMonoBehavioursWithMissingScript(gallery.gameObject); // a scene made with scripts that are gone
+        string path = Output + "/Materials/Walker.mat";
+        if (!gallery.TryGetComponent(out LedGiTracedShadows shadows))
+            shadows = gallery.gameObject.AddComponent<LedGiTracedShadows>();
+        if (!gallery.TryGetComponent(out SuiroShadowControls _))
+            gallery.gameObject.AddComponent<SuiroShadowControls>();
+        shadows.compute = AssetDatabase.LoadAssetAtPath<ComputeShader>(folder + "LedGiTracedShadows.compute");
+        shadows.hardware = AssetDatabase.LoadAssetAtPath<ComputeShader>(folder + "LedGiTracedShadowsHardware.compute");
+        shadows.voxelize = AssetDatabase.LoadAssetAtPath<Shader>(folder + "LedGiTracedVoxelize.shader");
+        var material = AssetDatabase.LoadAssetAtPath<Material>(path);
+        if (material == null)
+        {
+            material = new Material(Shader.Find("Suiro/LED GI Lit"));
+            AssetDatabase.CreateAsset(material, path);
+        }
+        material.SetColor("_BaseColor", new Color(0.55f, 0.52f, 0.5f));
+        EditorUtility.SetDirty(material);
+        if (!gallery.TryGetComponent(out SuiroWalkers walkers))
+            walkers = gallery.gameObject.AddComponent<SuiroWalkers>();
+        walkers.material = material;
+        walkers.perRoom = 10;
+        if (!gallery.TryGetComponent(out SuiroStats stats))
+            stats = gallery.gameObject.AddComponent<SuiroStats>();
+        stats.shaders = new[] { Shader.Find("Hidden/LedGi/Fog"), Shader.Find("Hidden/LedGi/Depth") };
+        EditorUtility.SetDirty(gallery.gameObject);
+    }
+
+    /// <summary>Makes Builds/Suiro/SuiroLedGi.exe from the scene that was built before. Also for -batchmode -executeMethod.</summary>
+    [MenuItem("Tools/LedGi/Build Suiro Player")]
+    public static void BuildPlayer()
+    {
+        if (!Application.isBatchMode && !EditorSceneManager.SaveCurrentModifiedScenesIfUserWantsTo())
+            return;
+        AddTracedShadowsBatch();
+        bool timing = PlayerSettings.enableFrameTimingStats;
+        PlayerSettings.enableFrameTimingStats = true; // the GPU time in SuiroStats
+        try
+        {
+            var report = BuildPipeline.BuildPlayer(new BuildPlayerOptions
+            {
+                scenes = new[] { ScenePath }, locationPathName = PlayerFolder + "/SuiroLedGi.exe", target = BuildTarget.StandaloneWindows64,
+            });
+            Debug.Log("Suiro player: " + report.summary.result + ", " + report.summary.totalErrors + " errors, " + report.summary.totalSize / 1000000 + " MB, " + report.summary.outputPath);
+            if (Application.isBatchMode && report.summary.result != UnityEditor.Build.Reporting.BuildResult.Succeeded)
+                EditorApplication.Exit(1);
+        }
+        finally
+        {
+            PlayerSettings.enableFrameTimingStats = timing;
+            AssetDatabase.SaveAssets();
+        }
     }
 
     // The newest scene made by the Suiro builder.
