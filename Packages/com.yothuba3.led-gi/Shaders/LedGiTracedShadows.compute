@@ -1,0 +1,11 @@
+// Shadows in the LED light without a shadow map per LED, with voxels (see LedGiTracedShadows.cs).
+#pragma kernel Clear
+#pragma kernel Resolve
+#pragma kernel Mip
+#pragma kernel Gather
+#pragma kernel Trace
+#pragma kernel Blur
+#pragma kernel Temporal
+#pragma kernel Upsample
+#pragma multi_compile_local __ LEDGI_TRACED_MANY_TILES LEDGI_TRACED_MOST_TILES
+#include "LedGiTracedShadows.hlsl"

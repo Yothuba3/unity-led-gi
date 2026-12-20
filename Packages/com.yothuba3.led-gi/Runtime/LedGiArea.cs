@@ -927,6 +927,9 @@ public sealed class LedGiArea : MonoBehaviour
     }
 #endif
 
+    /// <summary>The weights in use: the baked ones, or those worked out on the GPU (panelsFollowRenderers). Null before the first update.</summary>
+    public Texture CurrentWeights => liveWeights != null ? liveWeights : weights;
+
     public bool Ready => compute != null && (weights != null || panelsFollowRenderers) && tiles != null && targets.Count == panels.Count && panels.Count <= MaxPanels && WeightsMatch;
     public int TileCount => tilesX * tilesY * panels.Count;
     /// <summary>False when the panels, the tile counts or the volume resolution changed since the bake.</summary>

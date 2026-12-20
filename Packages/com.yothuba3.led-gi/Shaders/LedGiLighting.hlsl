@@ -680,6 +680,23 @@ LedGiLight LedGiSampleOtherAreas(float3 positionWS, float3 N, float3 R, float pe
     return o;
 }
 
+// Shadows by rays (LedGiTracedShadows): how much of the LED light the objects it looks at let through, for every pixel
+// of the camera that is rendering. On top of what the receiver mode does.
+TEXTURE2D(_LedGiTraced);
+float4 _LedGiTracedParams; // x: 1 while the texture above is there for this camera, yz: its size in pixels
+
+float3 LedGiTracedOpen(float3 positionWS)
+{
+    [branch]
+    if (_LedGiTracedParams.x < 0.5)
+        return 1.0;
+    float4 cs = TransformWorldToHClip(positionWS);
+    float2 suv = cs.xy / cs.w * 0.5 + 0.5;
+    if (_ProjectionParams.x < 0.0)
+        suv.y = 1.0 - suv.y;
+    return LOAD_TEXTURE2D(_LedGiTraced, clamp((int2)(suv * _LedGiTracedParams.yz), 0, (int2)_LedGiTracedParams.yz - 1)).rgb;
+}
+
 // The LED light at a surface point, with its shadows: the panels, read the way the receiver mode says, plus the LED bars
 // and, when several areas are active, the light of the others.
 // For a shader with a BRDF of its own. N is the normal, R the view direction reflected about it (both world space);
@@ -719,6 +736,9 @@ LedGiLight LedGiSampleLight(float3 positionWS, float3 N, float3 R, float percept
         l.diffuse = l.diffuse * weight + others.diffuse;
         l.specular = l.specular * weight + others.specular;
     }
+    float3 open = LedGiTracedOpen(positionWS);
+    l.diffuse *= open;
+    l.specular *= open;
     return l;
 }
 
