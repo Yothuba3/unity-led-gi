@@ -118,7 +118,7 @@ Or add this line to the `dependencies` of `Packages/manifest.json`:
 "com.yothuba3.led-gi": "https://github.com/Yothuba3/unity-led-gi.git?path=/Packages/com.yothuba3.led-gi"
 ```
 
-To stay on one version, add its tag to the end of the URL, for example `#v0.2.0`. What is newer than the last tag is listed under **Unreleased** in the [changelog](Packages/com.yothuba3.led-gi/CHANGELOG.md): at the moment several areas, panel groups, Bake Static, traced shadows, `LedGi/LEDLit` and the name `LedGiArea` (`LedGiStage` in 0.2.0). Use the URL without a tag for those.
+To stay on one version, add its tag to the end of the URL, for example `#v0.3.0`. What each version holds is in the [changelog](Packages/com.yothuba3.led-gi/CHANGELOG.md). Several areas, panel groups, Bake Static, traced shadows, `LedGi/LEDLit` and the name `LedGiArea` (`LedGiStage` before) need 0.3.0 or later.
 
 The package holds the components, the shaders, the inspectors and one small sample scene (**Samples** tab of the package in the Package Manager). The larger demo scenes are not part of it; see [Demo scenes](#demo-scenes).
 

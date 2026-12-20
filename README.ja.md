@@ -117,7 +117,7 @@ https://github.com/Yothuba3/unity-led-gi.git?path=/Packages/com.yothuba3.led-gi
 "com.yothuba3.led-gi": "https://github.com/Yothuba3/unity-led-gi.git?path=/Packages/com.yothuba3.led-gi"
 ```
 
-特定のバージョンに固定するには、URL の末尾にタグを付けます（例: `#v0.2.0`）。最後のタグより新しい内容は、[変更履歴](Packages/com.yothuba3.led-gi/CHANGELOG.md)の **Unreleased** に載っています。いまは、複数エリア、パネルグループ、Bake Static、レイの影、`LedGi/LEDLit`、`LedGiArea` という名前（0.2.0 では `LedGiStage`）がこれに当たります。これらを使うときはタグなしの URL を指定してください。
+特定のバージョンに固定するには、URL の末尾にタグを付けます（例: `#v0.3.0`）。各バージョンの内容は[変更履歴](Packages/com.yothuba3.led-gi/CHANGELOG.md)にあります。複数エリア、パネルグループ、Bake Static、レイの影、`LedGi/LEDLit`、`LedGiArea` という名前（それ以前は `LedGiStage`）は 0.3.0 以降で使えます。
 
 パッケージには、コンポーネント、シェーダー、インスペクター、小さなサンプルシーン 1 つ（Package Manager のパッケージの **Samples** タブ）が入っています。大きなデモシーンは含みません。[デモシーン](#demo-scenes)を見てください。
 
