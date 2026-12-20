@@ -174,10 +174,18 @@ float LedGiFlatFront(float3 positionWS)
 // Voxel interpolation alone leaks the front-side light one voxel behind the panel.
 float LedGiPanelFront(int panel, float3 positionWS)
 {
+    // One return at the end: with one inside a branch the compiler warns that the result may not be set.
+    float front;
     if (panel >= (int)_LedGiPanelClip.y)
-        return LedGiFlatFront(positionWS); // the shared slot
-    float d = dot(_LedGiPanelPlaneArray[panel].xyz, positionWS) + _LedGiPanelPlaneArray[panel].w;
-    return _LedGiPanelClip.x > 0.0 ? saturate(d * _LedGiPanelClip.x + 1.0) : 1.0;
+    {
+        front = LedGiFlatFront(positionWS); // the shared slot
+    }
+    else
+    {
+        float d = dot(_LedGiPanelPlaneArray[panel].xyz, positionWS) + _LedGiPanelPlaneArray[panel].w;
+        front = _LedGiPanelClip.x > 0.0 ? saturate(d * _LedGiPanelClip.x + 1.0) : 1.0;
+    }
+    return front;
 }
 
 float LedGiNoise(float2 pixel)
@@ -443,10 +451,13 @@ float4 LedGiSampleVolumeSmooth(TEXTURE3D_PARAM(tex, smp), float3 uvw)
 
 float4 LedGiSampleVolume(TEXTURE3D_PARAM(tex, smp), float3 uvw)
 {
+    float4 value;
     [branch]
     if (_LedGiVolumeSmooth > 0.5)
-        return LedGiSampleVolumeSmooth(TEXTURE3D_ARGS(tex, smp), uvw);
-    return SAMPLE_TEXTURE3D_LOD(tex, smp, uvw, 0);
+        value = LedGiSampleVolumeSmooth(TEXTURE3D_ARGS(tex, smp), uvw);
+    else
+        value = SAMPLE_TEXTURE3D_LOD(tex, smp, uvw, 0);
+    return value;
 }
 
 // Mode 8: three reads of the merged volume, whatever the panel count, times the screen-space ratio.
@@ -687,14 +698,17 @@ float4 _LedGiTracedParams; // x: 1 while the texture above is there for this cam
 
 float3 LedGiTracedOpen(float3 positionWS)
 {
+    float3 open = 1.0;
     [branch]
-    if (_LedGiTracedParams.x < 0.5)
-        return 1.0;
-    float4 cs = TransformWorldToHClip(positionWS);
-    float2 suv = cs.xy / cs.w * 0.5 + 0.5;
-    if (_ProjectionParams.x < 0.0)
-        suv.y = 1.0 - suv.y;
-    return LOAD_TEXTURE2D(_LedGiTraced, clamp((int2)(suv * _LedGiTracedParams.yz), 0, (int2)_LedGiTracedParams.yz - 1)).rgb;
+    if (_LedGiTracedParams.x > 0.5)
+    {
+        float4 cs = TransformWorldToHClip(positionWS);
+        float2 suv = cs.xy / cs.w * 0.5 + 0.5;
+        if (_ProjectionParams.x < 0.0)
+            suv.y = 1.0 - suv.y;
+        open = LOAD_TEXTURE2D(_LedGiTraced, clamp((int2)(suv * _LedGiTracedParams.yz), 0, (int2)_LedGiTracedParams.yz - 1)).rgb;
+    }
+    return open;
 }
 
 // The LED light at a surface point, with its shadows: the panels, read the way the receiver mode says, plus the LED bars
