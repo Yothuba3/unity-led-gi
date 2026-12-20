@@ -4,7 +4,7 @@ using UnityEngine;
 /// Experiment: objects flying around in the air in play mode (boards, balls, beams), so the dynamic shadows and the
 /// light on moving receivers can be checked. They are created when play mode starts and removed when it ends.
 /// </summary>
-[DefaultExecutionOrder(-10)] // move before LedGiStage renders the shadow maps
+[DefaultExecutionOrder(-10)] // move before LedGiArea renders the shadow maps
 public sealed class LedGiFlyers : MonoBehaviour
 {
     [Tooltip("Number of flying objects.")]
@@ -27,7 +27,7 @@ public sealed class LedGiFlyers : MonoBehaviour
     private void OnEnable()
     {
         time = 0f;
-        // No hide flags here: FindObjectsByType skips DontSave objects, and the stage finds its casters with it.
+        // No hide flags here: FindObjectsByType skips DontSave objects, and the area finds its casters with it.
         root = new GameObject("Flyers (runtime)");
         flyers = new Transform[Mathf.Max(count, 0)];
         for (int i = 0; i < flyers.Length; i++)

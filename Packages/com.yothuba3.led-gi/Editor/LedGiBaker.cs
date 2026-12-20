@@ -9,7 +9,7 @@ using UnityEditor;
 using UnityEngine;
 
 /// <summary>
-/// Weight baking for LedGiStage and LedGiBars. The inspectors call it from their Re-bake Weights buttons; scripts can
+/// Weight baking for LedGiArea and LedGiBars. The inspectors call it from their Re-bake Weights buttons; scripts can
 /// call it after building or changing a scene.
 /// </summary>
 public static class LedGiBaker
@@ -63,41 +63,64 @@ public static class LedGiBaker
         public bool mirrorBehindPanels;
         // Where the voxels lie. Null: every voxel has the same size.
         public LedGiVoxelGrid grid;
+        // Set: what blocks the light of the panels of ledOcclusion, in place of the colliders of the scene (needs grid and
+        // area; occlusion is then not read). The other panels are baked without occlusion.
+        public LedGiOccluders occluders;
+        public LedGiArea area;
+        public bool[] ledOcclusion;
     }
 
     /// <summary>
-    /// Re-bakes the weights for the stage's current layout (after moving panels, or changing the resolution or the tile counts).
+    /// Re-bakes the weights for the area's current layout (after moving panels, or changing the resolution or the tile counts).
     /// Overwrites the assigned weights asset in place. When none is assigned, creates one at createPath, or next to the
-    /// scene (LedGi_SCENEWeights.asset) when no path is given.
+    /// scene (LedGi_SCENEWeights.asset) when no path is given. The shadows of the static objects are baked into the light
+    /// of the panels with Bake Static (LedGiArea.Panel.bakeStatic).
     /// </summary>
-    public static string Rebake(LedGiStage stage, string createPath = null)
+    public static string Rebake(LedGiArea area, string createPath = null)
     {
-        stage.GetPanelSamples(out Vector3[] samplePositions, out Vector3[] sampleAreas);
+        if (!area.FitWeightColumns())
+            throw new System.InvalidOperationException("The weights do not fit into one texture: lower the tiles per panel or the resolution of the volume.");
+        area.GetPanelSamples(out Vector3[] samplePositions, out Vector3[] sampleAreas);
         var job = new Job
         {
-            volumeMin = stage.volumeMin, volumeSize = stage.volumeSize, volumeResolution = stage.VoxelResolution,
-            tilesX = stage.tilesX, tilesY = stage.tilesY, weightColumns = stage.weightColumns, occlusion = false,
-            ledOrigins = stage.panels.ConvertAll(p => p.origin).ToArray(),
-            ledAxesX = stage.panels.ConvertAll(p => p.axisX).ToArray(),
-            ledAxesY = stage.panels.ConvertAll(p => p.axisY).ToArray(),
-            ledNormals = stage.panels.ConvertAll(p => p.normal).ToArray(),
+            volumeMin = area.volumeMin, volumeSize = area.volumeSize, volumeResolution = area.VoxelResolution,
+            tilesX = area.tilesX, tilesY = area.tilesY, weightColumns = area.weightColumns, occlusion = false,
+            ledOrigins = area.panels.ConvertAll(p => p.origin).ToArray(),
+            ledAxesX = area.panels.ConvertAll(p => p.axisX).ToArray(),
+            ledAxesY = area.panels.ConvertAll(p => p.axisY).ToArray(),
+            ledNormals = area.panels.ConvertAll(p => p.normal).ToArray(),
             samplePositions = samplePositions, sampleAreas = sampleAreas,
-            ledCurved = stage.panels.ConvertAll(p => p.curved).ToArray(),
-            existingWeights = stage.weights != null && AssetDatabase.Contains(stage.weights) ? stage.weights : null,
+            ledCurved = area.panels.ConvertAll(p => p.curved).ToArray(),
+            existingWeights = area.weights != null && AssetDatabase.Contains(area.weights) ? area.weights : null,
             writeGeometricF = false,
             mirrorBehindPanels = true,
-            grid = stage.Grid,
+            grid = area.Grid,
         };
         Physics.SyncTransforms();
         if (job.existingWeights == null && string.IsNullOrEmpty(createPath))
-            createPath = NewAssetPath(stage.gameObject, "LedGi_", "Weights");
-        string info = Bake(job, createPath);
-        Undo.RecordObject(stage, "Re-bake LED GI Weights");
-        stage.weights = job.weights;
-        stage.MarkGridBaked();
-        EditorUtility.SetDirty(stage);
+            createPath = NewAssetPath(area.gameObject, "LedGi_", "Weights");
+        string info;
+        List<Renderer> occluders = null;
+        if (area.panels.Exists(p => p.bakeStatic))
+        {
+            job.area = area;
+            job.ledOcclusion = area.panels.ConvertAll(p => p.bakeStatic).ToArray();
+            using (job.occluders = new LedGiOccluders(area))
+            {
+                occluders = job.occluders.renderers;
+                info = Bake(job, createPath) + "\tstaticObjects=" + occluders.Count;
+            }
+        }
+        else
+            info = Bake(job, createPath);
+        Undo.RecordObject(area, "Re-bake LED GI Weights");
+        area.weights = job.weights;
+        area.MarkGridBaked();
+        if (occluders != null)
+            area.MarkStaticBaked(occluders, LedGiOccluders.Hash(occluders));
+        EditorUtility.SetDirty(area);
         AssetDatabase.SaveAssets();
-        stage.Rebuild();
+        area.Rebuild();
         return info;
     }
 
@@ -155,62 +178,97 @@ public static class LedGiBaker
         int columns = Mathf.Max(vol.weightColumns, 1);
         int weightRows = (voxels + columns - 1) / columns;
         var weights = new Color[tiles * columns * weightRows];
-        var valid = new bool[voxels];
+        // Which panels are baked with occlusion, and what the rays of each can hit. Without occluders: the colliders of the scene.
+        bool ownGeometry = vol.occluders != null;
+        var occluded = new bool[panels];
+        var queries = new QueryParameters[panels];
+        var outside = new bool[voxels]; // voxels outside of every collider of the scene
+        for (int i = 0; i < panels; i++)
+        {
+            occluded[i] = ownGeometry ? i < vol.ledOcclusion.Length && vol.ledOcclusion[i] : vol.occlusion;
+            queries[i] = ownGeometry ? vol.occluders.PanelQuery(vol.area, i) : QueryParameters.Default;
+        }
+        // Where the rays end: the point itself, or with the occluders slightly in front of it, because a point of a bent
+        // panel lies behind the surface (between the corners of its piece), as deep as what the panel is mounted on.
+        Vector3[] target = samplePos;
+        if (ownGeometry)
+        {
+            target = new Vector3[raysPerVoxel];
+            for (int r = 0; r < raysPerVoxel; r++)
+                target[r] = samplePos[r] + rayNormal[r] * (curved[r / raysPerTile] ? Mathf.Clamp(0.25f * Mathf.Sqrt(rayArea[r]), 0.02f, 0.1f) : 0.02f);
+        }
+
         long rayCount = 0;
         int sliceVoxels = nx * ny;
-        var commands = new NativeArray<RaycastCommand>(sliceVoxels * raysPerVoxel, Allocator.TempJob);
-        var hits = new NativeArray<RaycastHit>(sliceVoxels * raysPerVoxel, Allocator.TempJob);
-        var centers = new Vector3[sliceVoxels];
-        QueryParameters query = QueryParameters.Default;
+        var centers = new Vector3[voxels];
+        for (int voxel = 0; voxel < voxels; voxel++)
+        {
+            int x = voxel % nx, y = voxel / nx % ny, z = voxel / sliceVoxels;
+            centers[voxel] = vol.grid != null ? vol.grid.Center(x, y, z)
+                : vol.volumeMin + new Vector3((x + 0.5f) * cell.x, (y + 0.5f) * cell.y, (z + 0.5f) * cell.z);
+            outside[voxel] = !Physics.CheckSphere(centers[voxel], 0.02f);
+        }
+        // Where the light of a tile is worked out for a voxel: at the voxel, or mirrored to the front of a flat panel (each
+        // point of a curved panel lights only what is in front of it).
+        bool Mirrored(int k, Vector3 c, out Vector3 from)
+        {
+            from = c;
+            if (!vol.mirrorBehindPanels || curved[k])
+                return false;
+            float side = Vector3.Dot(sampleNormal[k], c - vol.ledOrigins[(k % tx) / panelTx]);
+            if (side >= 0f)
+                return false;
+            from = c - 2f * side * sampleNormal[k];
+            return true;
+        }
+
+        // A group of voxels at a time: first its rays, then its weights.
+        bool anyRays = System.Array.IndexOf(occluded, true) >= 0;
+        int group = Mathf.Clamp((1 << 20) / raysPerVoxel, 1, voxels);
+        var commands = new NativeArray<RaycastCommand>(anyRays ? group * raysPerVoxel : 1, Allocator.TempJob);
+        var hits = new NativeArray<RaycastHit>(commands.Length, Allocator.TempJob);
         try
         {
-            for (int z = 0; z < nz; z++)
+            for (int first = 0; first < voxels; first += group)
             {
-                for (int y = 0; y < ny; y++)
+                int end = Mathf.Min(first + group, voxels);
+                int rays = 0;
+                for (int voxel = first; voxel < end && anyRays; voxel++)
                 {
-                    for (int x = 0; x < nx; x++)
+                    for (int k = 0; k < tiles; k++)
                     {
-                        int local = x + y * nx;
-                        Vector3 c = vol.grid != null ? vol.grid.Center(x, y, z)
-                            : vol.volumeMin + new Vector3((x + 0.5f) * cell.x, (y + 0.5f) * cell.y, (z + 0.5f) * cell.z);
-                        centers[local] = c;
-                        valid[local + z * sliceVoxels] = !Physics.CheckSphere(c, 0.02f);
-                        int baseIndex = local * raysPerVoxel;
-                        for (int r = 0; r < raysPerVoxel; r++)
+                        int panel = (k % tx) / panelTx;
+                        if (!occluded[panel])
+                            continue;
+                        Mirrored(k, centers[voxel], out Vector3 from);
+                        for (int r = k * raysPerTile; r < (k + 1) * raysPerTile; r++)
                         {
-                            Vector3 d = samplePos[r] - c;
-                            float dist = d.magnitude;
-                            commands[baseIndex + r] = new RaycastCommand(c, d / dist, query, Mathf.Max(dist - 0.02f, 0.001f));
+                            // in the same order as they are read below
+                            if (rayArea[r] <= 0f || Vector3.Dot(rayNormal[r], from - samplePos[r]) <= 0f)
+                                continue;
+                            Vector3 d = target[r] - from;
+                            float dist = Mathf.Max(d.magnitude, 1e-5f);
+                            float length = Mathf.Max(dist - 0.02f, 0.001f);
+                            commands[rays++] = ownGeometry ? vol.occluders.Ray(from, d / dist, length, queries[panel])
+                                : new RaycastCommand(from, d / dist, queries[panel], length);
                         }
                     }
                 }
+                if (rays > 0)
+                    RaycastCommand.ScheduleBatch(commands.GetSubArray(0, rays), hits.GetSubArray(0, rays), 2048, 1).Complete();
+                rayCount += rays;
 
-                RaycastCommand.ScheduleBatch(commands, hits, 2048, 1).Complete();
-                rayCount += commands.Length;
-
-                for (int local = 0; local < sliceVoxels; local++)
+                int ray = 0;
+                for (int voxel = first; voxel < end; voxel++)
                 {
-                    int voxel = local + z * sliceVoxels;
-                    Vector3 c = centers[local];
-                    int baseIndex = local * raysPerVoxel;
                     for (int k = 0; k < tiles; k++)
                     {
                         Vector3 f = Vector3.zero;
-                        Vector3 from = c;
-                        bool mirrored = false;
-                        if (vol.mirrorBehindPanels && !curved[k]) // each point of a curved panel lights only what is in front of it
+                        bool mirrored = Mirrored(k, centers[voxel], out Vector3 from);
+                        bool tested = occluded[(k % tx) / panelTx];
+                        for (int r = k * raysPerTile; r < (k + 1) * raysPerTile; r++)
                         {
-                            float side = Vector3.Dot(sampleNormal[k], c - vol.ledOrigins[(k % tx) / panelTx]);
-                            if (side < 0f)
-                            {
-                                from = c - 2f * side * sampleNormal[k];
-                                mirrored = true;
-                            }
-                        }
-                        for (int s = 0; s < raysPerTile; s++)
-                        {
-                            int r = k * raysPerTile + s;
-                            if (vol.occlusion && hits[baseIndex + r].collider != null)
+                            if (tested && rayArea[r] > 0f && Vector3.Dot(rayNormal[r], from - samplePos[r]) > 0f && LedGiOccluders.Blocked(hits[ray++]))
                                 continue;
                             Vector3 d = samplePos[r] - from;
                             float d2 = d.sqrMagnitude;
@@ -235,46 +293,52 @@ public static class LedGiBaker
             hits.Dispose();
         }
 
-        // voxels inside an object are filled from their outside neighbors
-        int filled = 0;
-        for (int pass = 0; pass < 8; pass++)
+        // Voxels without light of their own are filled from their neighbors, so that a surface next to them does not read
+        // their darkness: those inside an object, and with occluders also those the light cannot get to on any way (a thin
+        // wall with the dark outside right behind it).
+        List<int> TilesOf(System.Predicate<int> panel)
         {
-            var newlyValid = new List<int>();
-            for (int z = 0; z < nz; z++)
+            var list = new List<int>();
+            for (int k = 0; k < tiles; k++)
             {
-                for (int y = 0; y < ny; y++)
-                {
-                    for (int x = 0; x < nx; x++)
-                    {
-                        int voxel = x + y * nx + z * sliceVoxels;
-                        if (valid[voxel])
-                            continue;
-                        int count = 0;
-                        var neighbors = new int[6];
-                        if (x > 0 && valid[voxel - 1]) neighbors[count++] = voxel - 1;
-                        if (x < nx - 1 && valid[voxel + 1]) neighbors[count++] = voxel + 1;
-                        if (y > 0 && valid[voxel - nx]) neighbors[count++] = voxel - nx;
-                        if (y < ny - 1 && valid[voxel + nx]) neighbors[count++] = voxel + nx;
-                        if (z > 0 && valid[voxel - sliceVoxels]) neighbors[count++] = voxel - sliceVoxels;
-                        if (z < nz - 1 && valid[voxel + sliceVoxels]) neighbors[count++] = voxel + sliceVoxels;
-                        if (count == 0)
-                            continue;
-                        for (int k = 0; k < tiles; k++)
-                        {
-                            Color sum = new Color(0f, 0f, 0f, 0f);
-                            for (int n = 0; n < count; n++)
-                                sum += weights[neighbors[n] * tiles + k];
-                            weights[voxel * tiles + k] = sum / count;
-                        }
-                        newlyValid.Add(voxel);
-                    }
-                }
+                if (panel((k % tx) / panelTx))
+                    list.Add(k);
             }
-            if (newlyValid.Count == 0)
-                break;
-            foreach (int v in newlyValid)
-                valid[v] = true;
-            filled += newlyValid.Count;
+            return list;
+        }
+        List<int> sceneTiles = TilesOf(i => !ownGeometry || !occluded[i]);
+        int filled = sceneTiles.Count > 0 ? Fill(weights, outside, sceneTiles, vol.volumeResolution, tiles, 8) : 0;
+        if (ownGeometry)
+        {
+            bool[] solid = vol.occluders.Solid(centers);
+            var lit = new bool[voxels];
+            for (int voxel = 0; voxel < voxels; voxel++)
+            {
+                for (int k = 0; k < tiles && !lit[voxel]; k++)
+                    lit[voxel] = occluded[(k % tx) / panelTx] && weights[voxel * tiles + k].a > 0f && !Mirrored(k, centers[voxel], out _);
+            }
+            bool[] reached = vol.occluders.Reached(vol.grid, lit, solid);
+            for (int i = 0; i < panels; i++)
+            {
+                if (!occluded[i])
+                    continue;
+                // Behind the panel what counts is the mirrored position, in front of it.
+                var valid = (bool[])reached.Clone();
+                var behind = new List<int>();
+                var positions = new List<Vector3>();
+                for (int voxel = 0; voxel < voxels; voxel++)
+                {
+                    if (!Mirrored(i * panelTx, centers[voxel], out Vector3 from))
+                        continue;
+                    behind.Add(voxel);
+                    positions.Add(from);
+                }
+                bool[] solidFront = vol.occluders.Solid(positions.ToArray());
+                for (int j = 0; j < behind.Count; j++)
+                    valid[behind[j]] = !solidFront[j];
+                int panel = i;
+                filled += Fill(weights, valid, TilesOf(p => p == panel), vol.volumeResolution, tiles, 3); // as far as the smooth filter reads
+            }
         }
 
         Texture2D weightTex = vol.existingWeights;
@@ -349,6 +413,47 @@ public static class LedGiBaker
              + "\tseconds=" + sw.Elapsed.TotalSeconds.ToString("0.00", CultureInfo.InvariantCulture)
              + "\tweightsMB=" + (weightBytes / 1048576.0).ToString("0.00", CultureInfo.InvariantCulture)
              + "\tvolumeMB=" + (volumeBytes / 1048576.0).ToString("0.00", CultureInfo.InvariantCulture);
+    }
+
+    // Gives the voxels that are not valid the mean weights of their valid neighbors, one layer per pass, and marks them
+    // valid. Only for the given tiles. Returns the number of voxels filled.
+    private static int Fill(Color[] weights, bool[] valid, List<int> fillTiles, Vector3Int n, int tiles, int passes)
+    {
+        int rows = n.x * n.y, filled = 0;
+        var neighbors = new int[6];
+        for (int pass = 0; pass < passes; pass++)
+        {
+            var newlyValid = new List<int>();
+            for (int voxel = 0; voxel < valid.Length; voxel++)
+            {
+                if (valid[voxel])
+                    continue;
+                int x = voxel % n.x, y = voxel / n.x % n.y, z = voxel / rows;
+                int count = 0;
+                if (x > 0 && valid[voxel - 1]) neighbors[count++] = voxel - 1;
+                if (x < n.x - 1 && valid[voxel + 1]) neighbors[count++] = voxel + 1;
+                if (y > 0 && valid[voxel - n.x]) neighbors[count++] = voxel - n.x;
+                if (y < n.y - 1 && valid[voxel + n.x]) neighbors[count++] = voxel + n.x;
+                if (z > 0 && valid[voxel - rows]) neighbors[count++] = voxel - rows;
+                if (z < n.z - 1 && valid[voxel + rows]) neighbors[count++] = voxel + rows;
+                if (count == 0)
+                    continue;
+                foreach (int k in fillTiles)
+                {
+                    Color sum = new Color(0f, 0f, 0f, 0f);
+                    for (int i = 0; i < count; i++)
+                        sum += weights[neighbors[i] * tiles + k];
+                    weights[voxel * tiles + k] = sum / count;
+                }
+                newlyValid.Add(voxel);
+            }
+            if (newlyValid.Count == 0)
+                break;
+            foreach (int v in newlyValid)
+                valid[v] = true;
+            filled += newlyValid.Count;
+        }
+        return filled;
     }
 
     // ---------------------------------------------------------------------
@@ -457,8 +562,8 @@ public static class LedGiBaker
         Vector3 insideMax = min + comp.volumeSize - cell * comp.surfaceInsetCells - Vector3.one * 0.02f;
         const int sub = 4; // sub-samples along one segment
         float radius = comp.barRadius;
-        // Added to a stage whose voxels are denser near the panels: the same voxel positions, so the volumes line up.
-        LedGiVoxelGrid grid = comp.StageGrid();
+        // Added to an area whose voxels are denser near the panels: the same voxel positions, so the volumes line up.
+        LedGiVoxelGrid grid = comp.AreaGrid();
 
         // kind 0: unused (padding of the tile layout), 1: bar segment, 2: screen tile (sampleAxis holds its normal)
         var kind = new byte[tiles];

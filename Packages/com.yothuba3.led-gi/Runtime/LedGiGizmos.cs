@@ -158,6 +158,15 @@ public static class LedGiGizmos
         return c;
     }
 
+    /// <summary>The part of the volume where the light of the area has its full strength (several areas at once).</summary>
+    public static void DrawFade(Vector3 min, Vector3 size, Vector3 fadeMin, Vector3 fadeMax)
+    {
+        Vector3 inner = Vector3.Max(size - fadeMin - fadeMax, Vector3.zero);
+        Gizmos.matrix = Matrix4x4.identity;
+        Gizmos.color = new Color(BoundsColor.r, BoundsColor.g, BoundsColor.b, BoundsColor.a * 0.4f);
+        Gizmos.DrawWireCube(min + fadeMin + inner * 0.5f, inner);
+    }
+
     public static void DrawVolume(Vector3 min, Vector3 size, Vector3Int res, LedGiGizmoSettings s, Vector3[] voxels, float voxelScale = 1f,
         LedGiVoxelGrid grid = null)
     {

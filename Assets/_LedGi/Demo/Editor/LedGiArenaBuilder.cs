@@ -21,22 +21,22 @@ public static partial class LedGiBuilder
             return "active scene has unsaved changes; aborted";
 
         var scene = EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
-        var rootGo = new GameObject("LedGiStage");
-        var stage = rootGo.AddComponent<LedGiStage>();
-        stage.enabled = false;
-        stage.compute = LedGiPackage.LoadCompute();
-        stage.volumeMin = new Vector3(-ArenaHalfWidth, 0f, -ArenaHalfDepth);
-        stage.volumeSize = new Vector3(ArenaHalfWidth * 2f, ArenaHeight, ArenaHalfDepth * 2f);
-        stage.volumeResolution = new Vector3Int(35, 11, 50); // 2 m cells
-        stage.tilesX = 12;
-        stage.tilesY = 7;
-        stage.weightColumns = 16;
-        stage.debugMode = 7;
-        stage.patternMode = 4;
-        stage.patternTime = 1.5f;
-        stage.shadowResolution = 2048;
-        stage.fogMaxDistance = 150f;
-        stage.fogDensity = 0.01f;
+        var rootGo = new GameObject("LedGiArea");
+        var area = rootGo.AddComponent<LedGiArea>();
+        area.enabled = false;
+        area.compute = LedGiPackage.LoadCompute();
+        area.volumeMin = new Vector3(-ArenaHalfWidth, 0f, -ArenaHalfDepth);
+        area.volumeSize = new Vector3(ArenaHalfWidth * 2f, ArenaHeight, ArenaHalfDepth * 2f);
+        area.volumeResolution = new Vector3Int(35, 11, 50); // 2 m cells
+        area.tilesX = 12;
+        area.tilesY = 7;
+        area.weightColumns = 16;
+        area.debugMode = 7;
+        area.patternMode = 4;
+        area.patternTime = 1.5f;
+        area.shadowResolution = 2048;
+        area.fogMaxDistance = 150f;
+        area.fogDensity = 0.01f;
 
         // LED panels behind the stage: a 24 x 10 m centre panel and two 10 x 10 m wings turned 30 degrees inwards.
         Material ledMat = AssetDatabase.LoadAssetAtPath<Material>(Root + "/Demo/Materials/Led.mat");
@@ -61,7 +61,7 @@ public static partial class LedGiBuilder
             quad.transform.localScale = new Vector3(widths[i], ledHeight, 1f);
             Object.DestroyImmediate(quad.GetComponent<Collider>());
             quad.GetComponent<MeshRenderer>().sharedMaterial = ledMat;
-            stage.panels.Add(new LedGiStage.Panel
+            area.panels.Add(new LedGiArea.Panel
             {
                 origin = origin, axisX = axisX, axisY = axisY, normal = normal, renderer = quad.GetComponent<MeshRenderer>(),
             });
@@ -235,18 +235,18 @@ public static partial class LedGiBuilder
 
         var job = new LedGiBaker.Job
         {
-            volumeMin = stage.volumeMin, volumeSize = stage.volumeSize, volumeResolution = stage.volumeResolution,
-            tilesX = stage.tilesX, tilesY = stage.tilesY, weightColumns = stage.weightColumns, occlusion = false,
+            volumeMin = area.volumeMin, volumeSize = area.volumeSize, volumeResolution = area.volumeResolution,
+            tilesX = area.tilesX, tilesY = area.tilesY, weightColumns = area.weightColumns, occlusion = false,
             mirrorBehindPanels = true, writeGeometricF = false,
-            ledOrigins = stage.panels.ConvertAll(p => p.origin).ToArray(),
-            ledAxesX = stage.panels.ConvertAll(p => p.axisX).ToArray(),
-            ledAxesY = stage.panels.ConvertAll(p => p.axisY).ToArray(),
-            ledNormals = stage.panels.ConvertAll(p => p.normal).ToArray(),
+            ledOrigins = area.panels.ConvertAll(p => p.origin).ToArray(),
+            ledAxesX = area.panels.ConvertAll(p => p.axisX).ToArray(),
+            ledAxesY = area.panels.ConvertAll(p => p.axisY).ToArray(),
+            ledNormals = area.panels.ConvertAll(p => p.normal).ToArray(),
         };
         string bakeInfo = Bake(job, "Arena");
-        stage.weights = job.weights;
+        area.weights = job.weights;
 
-        stage.enabled = true;
+        area.enabled = true;
         EditorSceneManager.SaveScene(scene, Root + "/Demo/Scenes/LedGiArena.unity");
         AssetDatabase.SaveAssets();
         return "built arena: people=" + people + " (floor " + floorSpots.Count + ", seats " + seats.Count + ") crowd meshes=" + meshCount + "\n" + bakeInfo;

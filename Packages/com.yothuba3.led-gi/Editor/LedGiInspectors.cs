@@ -21,7 +21,7 @@ public static class LedGiInspectorUI
     private static GUIStyle statStyle;
     private static GUIStyle badgeStyle;
 
-    public static readonly int[] StagePatternValues = { 0, 1, 2, 3, 4, 5, 6 };
+    public static readonly int[] AreaPatternValues = { 0, 1, 2, 3, 4, 5, 6 };
     public static readonly GUIContent[] PatternNames =
     {
         new GUIContent("Red / Blue Split"), new GUIContent("White"), new GUIContent("Single Pixel"), new GUIContent("Sparse Dots"),
@@ -116,7 +116,7 @@ public static class LedGiInspectorUI
     }
 
     /// <summary>Note at the top of the Setup section. The fields below it are locked in play mode.</summary>
-    /// <param name="live">The weights are worked out while the scene runs (LedGiStage with Panels Follow Renderers).</param>
+    /// <param name="live">The weights are worked out while the scene runs (LedGiArea with Panels Follow Renderers).</param>
     public static void SetupHeader(bool live = false)
     {
         EditorGUILayout.HelpBox(Application.isPlaying ? SetupLockedNote : live ? SetupLiveNote : SetupNote,
@@ -166,10 +166,10 @@ public static class LedGiInspectorUI
         return v.sqrMagnitude < 1e-8f;
     }
 
-    /// <summary>Re-bakes the weights of a LedGiStage or a LedGiBars, with a progress bar.</summary>
+    /// <summary>Re-bakes the weights of a LedGiArea or a LedGiBars, with a progress bar.</summary>
     public static void Rebake(MonoBehaviour component, bool syncPanels)
     {
-        if (!(component is LedGiStage) && !(component is LedGiBars))
+        if (!(component is LedGiArea) && !(component is LedGiBars))
             return;
         if (Application.isPlaying)
         {
@@ -180,14 +180,14 @@ public static class LedGiInspectorUI
         try
         {
             string info;
-            if (component is LedGiStage stage)
+            if (component is LedGiArea area)
             {
                 if (syncPanels)
                 {
-                    Undo.RecordObject(stage, "Sync LED Panels");
-                    stage.SyncPanelsFromRenderers();
+                    Undo.RecordObject(area, "Sync LED Panels");
+                    area.SyncPanelsFromRenderers();
                 }
-                info = LedGiBaker.Rebake(stage);
+                info = LedGiBaker.Rebake(area);
             }
             else
             {
@@ -263,8 +263,8 @@ public static class LedGiInspectorUI
     }
 }
 
-[CustomEditor(typeof(LedGiStage))]
-public sealed class LedGiStageEditor : Editor
+[CustomEditor(typeof(LedGiArea))]
+public sealed class LedGiAreaEditor : Editor
 {
     private static readonly int[] ModeValues = { 7, 8 };
     private static readonly GUIContent[] ModeNames =
@@ -291,18 +291,20 @@ public sealed class LedGiStageEditor : Editor
     private static readonly int[] PanelShadowSizes = { 0, 512, 1024, 2048, 4096 };
     private static readonly GUIContent[] PanelShadowSizeNames =
     {
-        new GUIContent("Stage"), new GUIContent("512"), new GUIContent("1024"), new GUIContent("2048"), new GUIContent("4096"),
+        new GUIContent("Area"), new GUIContent("512"), new GUIContent("1024"), new GUIContent("2048"), new GUIContent("4096"),
     };
 
     private static readonly GUIContent ShadowsLabel = new GUIContent("Shadows", "Objects block this panel's light (on surfaces and in the fog). Costs one volume and one shadow map. Off: the panel shares its volumes (two in all) with every other panel without shadows.");
+    private static readonly GUIContent BakeStaticLabel = new GUIContent("Bake Static", "The shadows of the static objects (Static > Contribute GI) are baked into this panel's weights. They cost nothing per frame, are as fine as the voxels, and work for curved panels too. With Shadows on, the shadow map then draws only the objects that were not baked. The panel stays where it was baked, also with Setup > Panels Follow Renderers on. Re-bake the weights after changing it.");
     private static readonly GUIContent MovingLabel = new GUIContent("Moving", "For a panel that moves (needs Setup > Panels Follow Renderers): its light is worked out every frame from where the panel is, instead of from weights that are worked out again whenever it moves. For the voxels far from the panel its tiles are merged into fewer patches (a rectangle: Setup > Moving Panel Detail).");
     private static readonly GUIContent BrightnessLabel = new GUIContent("Brightness", "Brightness of this panel's image (0 to 1).");
     private static readonly GUIContent VoxelDetailLabel = new GUIContent("Voxel Detail", "Voxel Layout = Denser Near Panels: how much the voxels shrink near this panel (0: not at all, 1: by the full Density Near Panels). Changing it requires re-baking the weights.");
-    private static readonly GUIContent RemoveLabel = new GUIContent("-", "Remove this panel from the stage (the renderer stays in the scene).");
+    private static readonly GUIContent RemoveLabel = new GUIContent("-", "Remove this panel from the area (the renderer stays in the scene).");
     private static readonly GUIContent ImageLabel = new GUIContent("Image", "Image shown on this panel: a texture, or a render texture that something else draws into (a Video Player, a camera). None: the main texture of the panel's material, or the test pattern if there is none.");
     private const string RendererTip = "Renderer that shows the panel's image. With Setup > Panels Follow Renderers the panel is wherever this renderer is.";
-    private const string ShapeTip = "Read from the renderer's mesh (its UVs 0 to 1 are the image). Rectangle: a quad. Flat Mesh: a flat mesh that is not a plain rectangle; only the part it covers gives light. Curved: a mesh that is not flat (a bent wall, a ring, a dome); it lights from its surface and casts no shadows.";
-    private const string MapSizeTip = "Resolution of this panel's shadow map. Stage: the resolution in Shadows > Shadow Maps. Drawing the maps is the main cost of a panel that casts shadows, so a small panel can use a smaller one.";
+    private const string GroupTip = "Many LEDs that light the scene as one panel. They are set up on the group itself (Led Gi Panel Group).";
+    private const string ShapeTip = "Read from the renderer's mesh (its UVs 0 to 1 are the image). Rectangle: a quad. Flat Mesh: a flat mesh that is not a plain rectangle; only the part it covers gives light. Curved: a mesh that is not flat (a bent wall, a ring, a dome); it lights from its surface and has no shadow map (Bake Static gives it shadows of the static objects).";
+    private const string MapSizeTip = "Resolution of this panel's shadow map. Area: the resolution in Shadows > Shadow Maps. Drawing the maps is the main cost of a panel that casts shadows, so a small panel can use a smaller one.";
 
     private static GUIStyle rowLabel, rowMiniLabel;
 
@@ -332,16 +334,16 @@ public sealed class LedGiStageEditor : Editor
     }
 
     /// <summary>
-    /// One box per panel of the stage, with everything that is set per panel: the renderer and its shape on the first
-    /// line, the settings on the second, so that it fits a narrow inspector. Returns true when the render textures have
+    /// One box per panel of the area, with everything that is set per panel: the renderer and its shape on the first
+    /// line, the settings below, so that it fits a narrow inspector. Returns true when the render textures have
     /// to be made again (a panel added, removed, or its shadows changed).
     /// </summary>
-    private bool PanelTable(LedGiStage stage, bool adaptive)
+    private bool PanelTable(LedGiArea area, bool adaptive)
     {
         SerializedProperty list = P("panels");
         bool rebuild = false;
         bool playing = Application.isPlaying;
-        bool wide = EditorGUIUtility.currentViewWidth >= 460f; // room for the label of the brightness slider next to the slider itself
+        bool wide = EditorGUIUtility.currentViewWidth >= 550f; // room for the brightness on the line of the checkboxes
         const float indent = 20f;
         RowStyles();
 
@@ -350,16 +352,17 @@ public sealed class LedGiStageEditor : Editor
         {
             SerializedProperty panel = list.GetArrayElementAtIndex(i);
             bool flat = !panel.FindPropertyRelative("curved").boolValue;
+            bool group = panel.FindPropertyRelative("grouped").boolValue;
             using (new EditorGUILayout.VerticalScope(EditorStyles.helpBox))
             {
                 EditorGUI.BeginChangeCheck();
                 using (new EditorGUILayout.HorizontalScope())
                 {
                     GUILayout.Label(i.ToString(), rowLabel, GUILayout.Width(indent - 4f));
-                    using (new EditorGUI.DisabledScope(playing))
-                        EditorGUILayout.PropertyField(panel.FindPropertyRelative("renderer"), GUIContent.none, GUILayout.MinWidth(80f));
-                    Tip(RendererTip);
-                    string shape = !flat ? "Curved" : panel.FindPropertyRelative("samplePositions").arraySize > 0 ? "Flat Mesh" : "Rectangle";
+                    using (new EditorGUI.DisabledScope(playing || group))
+                        EditorGUILayout.PropertyField(panel.FindPropertyRelative(group ? "group" : "renderer"), GUIContent.none, GUILayout.MinWidth(80f));
+                    Tip(group ? GroupTip : RendererTip);
+                    string shape = group ? "Group" : !flat ? "Curved" : panel.FindPropertyRelative("samplePositions").arraySize > 0 ? "Flat Mesh" : "Rectangle";
                     GUILayout.Label(new GUIContent(shape, ShapeTip), rowMiniLabel, GUILayout.Width(58f));
                     using (new EditorGUI.DisabledScope(playing))
                     {
@@ -383,14 +386,31 @@ public sealed class LedGiStageEditor : Editor
                     }
                     rebuild |= EditorGUI.EndChangeCheck();
                     GUILayout.Space(6f);
-                    using (new EditorGUI.DisabledScope(!stage.panelsFollowRenderers))
+                    using (new EditorGUI.DisabledScope(!area.panelsFollowRenderers || group))
                         ToggleLeft(panel.FindPropertyRelative("direct"), MovingLabel, 64f);
-                    if (wide)
-                        GUILayout.Label(BrightnessLabel, rowLabel, GUILayout.Width(66f));
+                    using (new EditorGUI.DisabledScope(playing || group))
+                        ToggleLeft(panel.FindPropertyRelative("bakeStatic"), BakeStaticLabel, 84f);
+                    if (!wide) // the brightness goes on a line of its own
+                    {
+                        GUILayout.FlexibleSpace();
+                        EditorGUILayout.EndHorizontal();
+                        EditorGUILayout.BeginHorizontal();
+                        GUILayout.Space(indent);
+                    }
+                    GUILayout.Label(BrightnessLabel, rowLabel, GUILayout.Width(66f));
                     EditorGUILayout.PropertyField(panel.FindPropertyRelative("brightness"), GUIContent.none, GUILayout.MinWidth(60f));
                     Tip(BrightnessLabel.tooltip);
                 }
-                using (new EditorGUILayout.HorizontalScope())
+                if (group)
+                {
+                    var owner = panel.FindPropertyRelative("group").objectReferenceValue as LedGiPanelGroup;
+                    using (new EditorGUILayout.HorizontalScope())
+                    {
+                        GUILayout.Space(indent);
+                        GUILayout.Label(owner != null ? owner.leds.Count + " LEDs, images and movement: see the group" : "The group is gone. Remove this panel.", rowMiniLabel);
+                    }
+                }
+                else using (new EditorGUILayout.HorizontalScope())
                 {
                     GUILayout.Space(indent);
                     GUILayout.Label(ImageLabel, rowLabel, GUILayout.Width(44f));
@@ -400,7 +420,7 @@ public sealed class LedGiStageEditor : Editor
                     var texture = image.objectReferenceValue as Texture;
                     bool fromMaterial = texture == null;
                     if (fromMaterial)
-                        texture = stage.GetPanelSourceImage(i);
+                        texture = area.GetPanelSourceImage(i);
                     if (texture == null)
                         GUILayout.Label("Test pattern", rowMiniLabel, GUILayout.Width(78f));
                     else if (texture.dimension != UnityEngine.Rendering.TextureDimension.Tex2D)
@@ -425,9 +445,9 @@ public sealed class LedGiStageEditor : Editor
             }
         }
 
-        using (new EditorGUI.DisabledScope(playing || list.arraySize >= LedGiStage.MaxPanels))
+        using (new EditorGUI.DisabledScope(playing || list.arraySize >= LedGiArea.MaxPanels))
         {
-            if (GUILayout.Button(new GUIContent("Add Panel", "Add a panel, then assign the renderer that shows the LED image (a quad, or any mesh the image is mapped on). At most " + LedGiStage.MaxPanels + " panels.")))
+            if (GUILayout.Button(new GUIContent("Add Panel", "Add a panel, then assign the renderer that shows the LED image (a quad, or any mesh the image is mapped on). At most " + LedGiArea.MaxPanels + " panels.")))
             {
                 int at = list.arraySize;
                 list.arraySize = at + 1;
@@ -437,6 +457,10 @@ public sealed class LedGiStageEditor : Editor
                 added.FindPropertyRelative("brightness").floatValue = 1f;
                 added.FindPropertyRelative("castShadows").boolValue = true;
                 added.FindPropertyRelative("direct").boolValue = false;
+                added.FindPropertyRelative("bakeStatic").boolValue = false;
+                added.FindPropertyRelative("bakedPanel").intValue = 0;
+                added.FindPropertyRelative("group").objectReferenceValue = null;
+                added.FindPropertyRelative("grouped").boolValue = false;
                 added.FindPropertyRelative("shadowResolution").intValue = 0;
                 added.FindPropertyRelative("voxelDetail").floatValue = 1f;
                 added.FindPropertyRelative("curved").boolValue = false;
@@ -455,18 +479,42 @@ public sealed class LedGiStageEditor : Editor
     }
 
     // "5 x 4096², 6 x 1024²"
-    private static string ShadowMapStat(LedGiStage stage)
+    private static string ShadowMapStat(LedGiArea area)
     {
         var parts = new List<string>();
         foreach (int size in ShadowSizes)
         {
             int count = 0;
-            foreach (LedGiStage.Panel panel in stage.panels)
-                count += panel.CastsShadows && stage.ShadowResolutionOf(panel) == size ? 1 : 0;
+            foreach (LedGiArea.Panel panel in area.panels)
+                count += panel.CastsShadows && area.ShadowResolutionOf(panel) == size ? 1 : 0;
             if (count > 0)
                 parts.Insert(0, count + " x " + size + "²");
         }
         return string.Join(", ", parts);
+    }
+
+    // Looking through the scene for its static objects takes a while, so it is done once a second at most.
+    private double occludersChecked = double.MinValue;
+    private int occluderHash, occluderCount;
+
+    // What is wrong with the baked shadows of the static objects (null: nothing).
+    private string BakeStaticProblem(LedGiArea area)
+    {
+        if (area.panels.Exists(p => p.bakeStatic != area.UsesBakedStatic(p)))
+            return "The shadows of the static objects are not in the light of every panel with Bake Static: it was switched on or off, or the panels, the tiles or the volume have changed since the bake. Re-bake the weights.";
+        if (!area.panels.Exists(p => p.bakeStatic) || Application.isPlaying)
+            return null;
+        if (EditorApplication.timeSinceStartup - occludersChecked > 1.0)
+        {
+            occludersChecked = EditorApplication.timeSinceStartup;
+            List<Renderer> occluders = LedGiOccluders.Collect(area);
+            occluderCount = occluders.Count;
+            occluderHash = LedGiOccluders.Hash(occluders);
+        }
+        if (occluderHash != area.BakedOccluderHash)
+            return "A static object was added, removed or moved since the weights were baked, so its baked shadow is out of date. Re-bake the weights.";
+        return occluderCount > 0 ? null
+            : "Bake Static is on, but the scene has no static objects. Turn on Static > Contribute GI for the objects that stay where they are, then re-bake.";
     }
 
     private static string CellRange(LedGiVoxelGrid grid, int axis)
@@ -474,37 +522,65 @@ public sealed class LedGiStageEditor : Editor
         return grid.MinCell[axis].ToString("0.00") + "-" + grid.MaxCell[axis].ToString("0.00");
     }
 
+    // Several active areas: which one is the main one, and whose fog settings count.
+    private static void AreaRole(LedGiArea area)
+    {
+        IReadOnlyList<LedGiArea> lit = LedGiArea.LitAreas;
+        if (!area.Ready || lit.Count < 2)
+            return;
+        LedGiArea main = LedGiArea.MainArea;
+        if (area == main)
+        {
+            EditorGUILayout.HelpBox("Main area of " + lit.Count + " active areas: its Receiver Mode and Screen-Space Mask settings count for all of them. The light of every area ends at the faces of its volume.", MessageType.Info);
+            return;
+        }
+        bool shown = false;
+        foreach (LedGiArea s in lit)
+            shown |= s == area;
+        if (!shown)
+        {
+            LedGiInspectorUI.Warning("This area gives no light: " + lit.Count + " areas are lit already. At most " + LedGiArea.MaxAreas
+                + " can light the scene together, and their volumes have to fit into one 3D texture. Disable an area, raise the Priority of this one or lower the Resolution of the volumes.");
+            return;
+        }
+        string text = "One of " + lit.Count + " active areas. The main one is \"" + main.name + "\" (see Several Areas > Priority). This area lights what lies inside its volume, with its shadows and its fog.";
+        EditorGUILayout.HelpBox(text, MessageType.Info);
+        if (GUILayout.Button(new GUIContent("Select Main Area")))
+            Selection.activeObject = main.gameObject;
+    }
+
     public override void OnInspectorGUI()
     {
-        var stage = (LedGiStage)target;
+        var area = (LedGiArea)target;
         serializedObject.Update();
         bool rebuild = false;
         int rebake = 0; // 1: bake the stored layout, 2: copy the layout from the panel renderers first
 
-        int panelCount = stage.panels.Count;
-        int tiles = stage.TileCount;
-        Vector3Int res = stage.VoxelResolution;
+        int panelCount = area.panels.Count;
+        int tiles = area.TileCount;
+        Vector3Int res = area.VoxelResolution;
         int voxels = res.x * res.y * res.z;
         // panels that cast shadows have a volume and a shadow map each; all the others share two volumes
         int casters = 0;
-        foreach (LedGiStage.Panel panel in stage.panels)
+        foreach (LedGiArea.Panel panel in area.panels)
             casters += panel.CastsShadows ? 1 : 0;
-        int volumes = stage.CountVolumeSlots();
-        bool adaptive = stage.voxelLayout == LedGiStage.VoxelLayout.DenserNearPanels;
-        string reason = stage.compute == null ? "No compute shader" : stage.weights == null && !stage.panelsFollowRenderers ? "No weights" : panelCount == 0 ? "No panels"
-            : panelCount > LedGiStage.MaxPanels ? "Too many panels" : !stage.isActiveAndEnabled ? "Disabled" : !stage.WeightsMatch ? "Weights out of date" : "Not initialized";
-        LedGiInspectorUI.Title("LED Panel GI", stage.Ready, reason);
+        int volumes = area.CountVolumeSlots();
+        bool adaptive = area.voxelLayout == LedGiArea.VoxelLayout.DenserNearPanels;
+        string reason = area.compute == null ? "No compute shader" : area.weights == null && !area.panelsFollowRenderers ? "No weights" : panelCount == 0 ? "No panels"
+            : panelCount > LedGiArea.MaxPanels ? "Too many panels" : !area.isActiveAndEnabled ? "Disabled" : !area.WeightsMatch ? "Weights out of date" : "Not initialized";
+        LedGiInspectorUI.Title("LED Panel GI", area.Ready, reason);
 
         var stats = new List<string>
         {
-            "<b>Panels</b>  " + panelCount + "   <b>Tiles</b>  " + tiles + " (" + stage.tilesX + " x " + stage.tilesY + " per panel)",
+            "<b>Panels</b>  " + panelCount + "   <b>Tiles</b>  " + tiles + " (" + area.tilesX + " x " + area.tilesY + " per panel)",
             adaptive
                 ? "<b>Voxels</b>  " + voxels.ToString("N0") + " (" + res.x + " x " + res.y + " x " + res.z + ", cell "
-                    + CellRange(stage.Grid, 0) + " x " + CellRange(stage.Grid, 1) + " x " + CellRange(stage.Grid, 2) + " m)  x " + volumes + (volumes == 1 ? " volume" : " volumes")
-                : LedGiInspectorUI.VoxelStat(stage.volumeSize, res, "  x " + volumes + (volumes == 1 ? " volume" : " volumes")),
-            LedGiInspectorUI.WeightStat(stage.weights, voxels, tiles),
+                    + CellRange(area.Grid, 0) + " x " + CellRange(area.Grid, 1) + " x " + CellRange(area.Grid, 2) + " m)  x " + volumes + (volumes == 1 ? " volume" : " volumes")
+                : LedGiInspectorUI.VoxelStat(area.volumeSize, res, "  x " + volumes + (volumes == 1 ? " volume" : " volumes")),
+            LedGiInspectorUI.WeightStat(area.weights, voxels, tiles),
             casters == 0 ? "<b>Shadow maps</b>  none (no panel casts shadows)"
-                : "<b>Shadow maps</b>  " + ShadowMapStat(stage) + (stage.renderShadowMaps ? " (rendered every update)" : " (not updated)"),
+                : "<b>Shadow maps</b>  " + ShadowMapStat(area) + (LedGiArea.LitAreas.Count > 1 && area != LedGiArea.MainArea ? (area.renderShadowMaps ? " (rendered while a camera sees the volume)" : " (not updated)")
+                    : area.renderShadowMaps ? " (rendered every update)" : " (not updated)"),
         };
         LedGiInspectorUI.Stats(stats.ToArray());
 
@@ -513,41 +589,50 @@ public sealed class LedGiStageEditor : Editor
             EditorGUILayout.HelpBox("No panels yet. Press Add Panel below and assign the renderer that shows the LED image: a quad, or any mesh the image is mapped on, with a material that uses the LedGi/Led shader.", MessageType.Info);
 
         // Following the renderers, the weights are worked out on the GPU and the baked texture is not used.
-        bool follow = stage.panelsFollowRenderers;
-        string problem = follow ? null : LedGiInspectorUI.ValidateWeights(stage.weights, tiles, voxels, stage.weightColumns);
-        if (follow && !stage.WeightsMatch && panelCount > 0)
+        bool follow = area.panelsFollowRenderers;
+        string problem = follow ? null : LedGiInspectorUI.ValidateWeights(area.weights, tiles, voxels, area.weightColumns);
+        if (follow && !area.WeightsMatch && panelCount > 0)
             LedGiInspectorUI.Warning("The weights do not fit into one texture with this many panels and voxels. Lower Setup > Weight Columns.");
         if (problem != null && LedGiInspectorUI.Warning(problem, LedGiInspectorUI.RebakeLabel, LedGiInspectorUI.RebakeTip, !Application.isPlaying))
             rebake = 1;
-        if (problem == null && !follow && !stage.GridMatchesBake
+        if (problem == null && !follow && !area.GridMatchesBake
             && LedGiInspectorUI.Warning("The voxel layout has changed since the weights were baked, so the light is computed for the old voxel positions. Re-bake the weights.",
                 LedGiInspectorUI.RebakeLabel, LedGiInspectorUI.RebakeTip, !Application.isPlaying))
             rebake = 1;
-        if (panelCount > LedGiStage.MaxPanels)
-            LedGiInspectorUI.Warning("At most " + LedGiStage.MaxPanels + " panels are supported, so the light is not updated. Remove panels in Setup.");
+        if (panelCount > LedGiArea.MaxPanels)
+            LedGiInspectorUI.Warning("At most " + LedGiArea.MaxPanels + " panels are supported, so the light is not updated. Remove panels in Setup.");
         for (int i = 0; i < panelCount; i++)
         {
-            LedGiStage.Panel p = stage.panels[i];
+            LedGiArea.Panel p = area.panels[i];
             if (LedGiInspectorUI.IsZero(p.axisX) || LedGiInspectorUI.IsZero(p.axisY) || LedGiInspectorUI.IsZero(p.normal))
                 LedGiInspectorUI.Warning("Panel " + i + " has a zero-length edge or normal, so it gives no light. Assign its renderer in Panels, or set Axis X, Axis Y and Normal in Setup.");
         }
-        if (!stage.PanelsMatchRenderers()
+        if (!area.PanelsMatchRenderers()
             && LedGiInspectorUI.Warning("A panel renderer has been moved, rotated or scaled. The light and the shadows still use the baked layout until the weights are re-baked.",
                 "Sync Panels And Re-bake", "Copy the layout from the panel renderers, then bake the weights again.", !Application.isPlaying))
             rebake = 2;
 
-        if (LedGiInspectorUI.Section("stage.panels", "Panels"))
-            rebuild |= PanelTable(stage, adaptive);
+        if (problem == null && panelCount > 0)
+        {
+            string stale = BakeStaticProblem(area);
+            if (stale != null && LedGiInspectorUI.Warning(stale, LedGiInspectorUI.RebakeLabel, LedGiInspectorUI.RebakeTip, !Application.isPlaying))
+                rebake = rebake != 0 ? rebake : 1;
+        }
 
-        if (LedGiInspectorUI.Section("stage.pattern", "Pattern"))
+        AreaRole(area);
+
+        if (LedGiInspectorUI.Section("area.panels", "Panels"))
+            rebuild |= PanelTable(area, adaptive);
+
+        if (LedGiInspectorUI.Section("area.pattern", "Pattern"))
         {
             EditorGUILayout.HelpBox("The test image of the panels that have no Image (Panels) and no main texture on their material.", MessageType.None);
-            LedGiInspectorUI.Popup(P("patternMode"), "Pattern", LedGiInspectorUI.PatternNames, LedGiInspectorUI.StagePatternValues);
+            LedGiInspectorUI.Popup(P("patternMode"), "Pattern", LedGiInspectorUI.PatternNames, LedGiInspectorUI.AreaPatternValues);
             LedGiInspectorUI.Field(P("patternTime"), "Time");
             LedGiInspectorUI.Field(P("animate"), "Animate In Play Mode");
         }
 
-        if (LedGiInspectorUI.Section("stage.lighting", "Lighting"))
+        if (LedGiInspectorUI.Section("area.lighting", "Lighting"))
         {
             LedGiInspectorUI.Popup(P("debugMode"), "Receiver Mode", ModeNames, ModeValues);
             if (P("debugMode").intValue == 7 && casters > 3)
@@ -557,7 +642,7 @@ public sealed class LedGiStageEditor : Editor
             LedGiInspectorUI.Field(P("smoothVolume"));
         }
 
-        if (LedGiInspectorUI.Section("stage.shadows", "Shadows"))
+        if (LedGiInspectorUI.Section("area.shadows", "Shadows"))
         {
             if (casters == 0)
                 EditorGUILayout.HelpBox("No panel casts shadows (see Panels), so no shadow maps are drawn and only the Screen-Space Mask settings below have an effect.", MessageType.Info);
@@ -583,13 +668,13 @@ public sealed class LedGiStageEditor : Editor
             LedGiInspectorUI.Group("Screen-Space Mask");
             LedGiInspectorUI.Field(P("autoShadowMask"), "Auto Render");
             if (!P("autoShadowMask").boolValue)
-                EditorGUILayout.HelpBox("Auto Render is off, so the mask must be rendered by calling LedGiStage.RenderShadowMask before each camera.", MessageType.Info);
+                EditorGUILayout.HelpBox("Auto Render is off, so the mask must be rendered by calling LedGiArea.RenderShadowMask before each camera.", MessageType.Info);
             LedGiInspectorUI.Field(P("shadowMaskDownscale"), "Downscale");
             LedGiInspectorUI.Field(P("shadowMaskBlurRounds"), "Blur Rounds");
             LedGiInspectorUI.Field(P("shadowMaskFlipY"), "Flip Y");
         }
 
-        if (LedGiInspectorUI.Section("stage.fog", "Fog"))
+        if (LedGiInspectorUI.Section("area.fog", "Fog"))
         {
             LedGiInspectorUI.Field(P("fog"), "Enabled");
             using (new EditorGUI.DisabledScope(!P("fog").boolValue))
@@ -618,7 +703,16 @@ public sealed class LedGiStageEditor : Editor
             }
         }
 
-        if (LedGiInspectorUI.Section("stage.setup", "Setup (baked layout)", false))
+        if (LedGiInspectorUI.Section("area.several", "Several Areas", LedGiArea.LitAreas.Count > 1))
+        {
+            EditorGUILayout.HelpBox("Used while several areas are active, for example one per room. Each then lights what lies inside its volume.", MessageType.None);
+            LedGiInspectorUI.Field(P("priority"));
+            LedGiInspectorUI.Field(P("fadeMin"), "Fade At Lower Faces");
+            LedGiInspectorUI.Field(P("fadeMax"), "Fade At Upper Faces");
+            LedGiInspectorUI.Field(P("alwaysEndAtVolume"), "Always End At Volume");
+        }
+
+        if (LedGiInspectorUI.Section("area.setup", "Setup (baked layout)", false))
         {
             LedGiInspectorUI.SetupHeader(P("panelsFollowRenderers").boolValue);
             using (new EditorGUI.DisabledScope(Application.isPlaying))
@@ -640,9 +734,9 @@ public sealed class LedGiStageEditor : Editor
                 LedGiInspectorUI.Field(P("volumeMin"), "Min");
                 LedGiInspectorUI.Field(P("volumeSize"), "Size");
                 LedGiInspectorUI.Field(P("volumeResolution"),
-                    P("voxelLayout").enumValueIndex == (int)LedGiStage.VoxelLayout.DenserNearPanels ? "Base Resolution" : "Resolution");
+                    P("voxelLayout").enumValueIndex == (int)LedGiArea.VoxelLayout.DenserNearPanels ? "Base Resolution" : "Resolution");
                 LedGiInspectorUI.Field(P("voxelLayout"), "Voxel Layout");
-                if (P("voxelLayout").enumValueIndex == (int)LedGiStage.VoxelLayout.DenserNearPanels)
+                if (P("voxelLayout").enumValueIndex == (int)LedGiArea.VoxelLayout.DenserNearPanels)
                 {
                     using (new EditorGUI.IndentLevelScope())
                     {
@@ -680,17 +774,17 @@ public sealed class LedGiStageEditor : Editor
             }
         }
 
-        if (LedGiInspectorUI.Section("stage.gizmos", "Gizmos", false))
+        if (LedGiInspectorUI.Section("area.gizmos", "Gizmos", false))
             LedGiInspectorUI.GizmoSection(P("gizmos"), res, true);
 
         bool changed = serializedObject.ApplyModifiedProperties();
 
-        LedGiInspectorUI.Actions(out bool rebakeButton, out bool rebuildButton, stage.volumeMin, stage.volumeSize);
+        LedGiInspectorUI.Actions(out bool rebakeButton, out bool rebuildButton, area.volumeMin, area.volumeSize);
         if (rebakeButton)
         {
             rebake = 1;
             // The bake uses the layout stored in Setup > Panels, not the transforms of the panel renderers.
-            if (!stage.PanelsMatchRenderers())
+            if (!area.PanelsMatchRenderers())
             {
                 int choice = EditorUtility.DisplayDialogComplex("Re-bake LED GI Weights",
                     "A panel renderer has been moved, rotated or scaled since the last bake. Copy the layout from the panel renderers before baking?\n\n"
@@ -704,21 +798,21 @@ public sealed class LedGiStageEditor : Editor
         if (rebuild)
         {
             // a renderer may have changed: read again from the meshes where their images lie
-            Undo.RecordObject(stage, "Fit panels to meshes");
-            stage.FitPanelsToMeshes();
-            EditorUtility.SetDirty(stage);
+            Undo.RecordObject(area, "Fit panels to meshes");
+            area.FitPanelsToMeshes();
+            EditorUtility.SetDirty(area);
         }
-        if (rebuild && stage.isActiveAndEnabled)
-            stage.Rebuild();
-        else if (changed && stage.isActiveAndEnabled)
-            stage.UpdateNow();
+        if (rebuild && area.isActiveAndEnabled)
+            area.Rebuild();
+        else if (changed && area.isActiveAndEnabled)
+            area.UpdateNow();
         if (rebuild || changed)
             SceneView.RepaintAll();
 
         if (rebake != 0)
         {
             bool sync = rebake == 2;
-            EditorApplication.delayCall += () => LedGiInspectorUI.Rebake(stage, sync);
+            EditorApplication.delayCall += () => LedGiInspectorUI.Rebake(area, sync);
             GUIUtility.ExitGUI();
         }
     }

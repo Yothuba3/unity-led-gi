@@ -82,7 +82,7 @@ https://github.com/user-attachments/assets/f9104ce2-3d67-4f27-b82e-1283c5e1624f
 
 Receivers read the volume instead of the image, so the cost on the receiving side does not depend on the video resolution or on the number of tiles.
 
-- Each panel shows a texture or a render texture of its own, so whatever draws into a render texture (a Video Player, a camera) can drive the light. The image can come from the stage or the panel material; without either, the panel shows a built-in test pattern.
+- Each panel shows a texture or a render texture of its own, so whatever draws into a render texture (a Video Player, a camera) can drive the light. The image can come from the area or the panel material; without either, the panel shows a built-in test pattern.
 - The point and spot lights of the scene light the fog too, and spot lights draw sharp beams with shadows and gobos.
 - The sample surface shader also receives the regular URP lights, so the LED light can be mixed with point and spot lights.
 
@@ -118,20 +118,20 @@ Package Manager downloads the whole repository to get the package: about 250 MB,
 
 ## How to use
 
-### 1. Add a stage
+### 1. Add an area
 
-Create an empty GameObject where the stage is and add the **Led Gi Stage** component.
+Create an empty GameObject where the LEDs are and add the **Led Gi Area** component. An area is a box of space together with the LED panels that light it.
 
-A new stage is ready to light the scene: it has the package's compute shader, a volume of 12 x 6 x 8 m that stands on the object's position, and **Panels Follow Renderers** turned on, so nothing has to be baked.
+A new area is ready to light the scene: it has the package's compute shader, a volume of 12 x 6 x 8 m that stands on the object's position, and **Panels Follow Renderers** turned on, so nothing has to be baked.
 
 ### 2. Add the panels
 
 A panel is a renderer that shows the LED image: a Quad, or any mesh on which the image is mapped with UVs from 0 to 1 (see [Panel shapes](#panel-shapes)).
 
 1. Give the renderer a material that uses the **LedGi/Led** shader.
-2. In the **Panels** section of the stage, press **Add Panel** and assign the renderer.
+2. In the **Panels** section of the area, press **Add Panel** and assign the renderer.
 
-The light leaves the front of the mesh. For Unity's Quad that is the side you can see it from. A stage holds up to 16 panels.
+The light leaves the front of the mesh. For Unity's Quad that is the side you can see it from. An area holds up to 16 panels.
 
 ### 3. Fit the volume
 
@@ -152,20 +152,20 @@ Each panel has an **Image** field in the **Panels** list. Assign a texture, or a
 
 The source is chosen in this order:
 
-1. **Image** on the stage, if assigned. If it is not ready, the panel stays black.
+1. **Image** on the area, if assigned. If it is not ready, the panel stays black.
 2. Otherwise, the main texture of the renderer's shared material, if it has one. If it is not ready, the panel stays black.
 3. Otherwise, the test pattern chosen in **Pattern**.
 
-The main texture is the property marked `[MainTexture]`, or, if none is marked, `_BaseMap`, then `_MainTex`. In **LedGi/Led** it is the material's **Image** slot. The material shows that image even without a stage.
+The main texture is the property marked `[MainTexture]`, or, if none is marked, `_BaseMap`, then `_MainTex`. In **LedGi/Led** it is the material's **Image** slot. The material shows that image even without an area.
 
-From a script, set the stage image with `stage.SetPanelImage(index, texture)` (or `stage.panels[index].image`). It can change every frame. `stage.GetPanelSourceImage(index)` returns the selected texture, or null for the test pattern.
+From a script, set that image with `area.SetPanelImage(index, texture)` (or `area.panels[index].image`). It can change every frame. `area.GetPanelSourceImage(index)` returns the selected texture, or null for the test pattern.
 
-The main texture's **Tiling** and **Offset** on the material apply to both stage and material images, for the display and the light. Outside UV 0 to 1, each axis uses the source texture's wrap mode: Repeat, Clamp, Mirror or Mirror Once. The test pattern ignores tiling and offset.
+The main texture's **Tiling** and **Offset** on the material apply to both kinds of image, for the display and the light. Outside UV 0 to 1, each axis uses the source texture's wrap mode: Repeat, Clamp, Mirror or Mirror Once. The test pattern ignores tiling and offset.
 
 - The panel shows the image at its own resolution. The light is worked out from a copy reduced to 1920 x 1080, so the size of the image does not change the cost.
-- The stage only reads the texture. Playing a video file is left to whatever fills it.
-- A render texture that does not exist yet leaves the panel black until it does (a Video Player creates its target when it starts), whether it is on the stage or on the material. Only 2D textures are read.
-- With another shader on the panel, the stage overrides its main texture for a stage image or the test pattern. The shader must sample that property and its tiling / offset to show the same image. Brightness needs support for `_LedGiVideoDim`. Shaders that read `_LedGiVideo` still receive the shown texture; `_LedGiVideoST` gives its tiling and offset.
+- The area only reads the texture. Playing a video file is left to whatever fills it.
+- A render texture that does not exist yet leaves the panel black until it does (a Video Player creates its target when it starts), whether it is on the area or on the material. Only 2D textures are read.
+- With another shader on the panel, the area overrides its main texture for an image set on the area or the test pattern. The shader must sample that property and its tiling / offset to show the same image. Brightness needs support for `_LedGiVideoDim`. Shaders that read `_LedGiVideo` still receive the shown texture; `_LedGiVideoST` gives its tiling and offset.
 
 ### 6. Shadows and fog
 
@@ -182,37 +182,61 @@ While the panels follow their renderers, their weights are worked out on the GPU
 
 The weights are saved as an asset next to the scene (`LedGi_<scene name>Weights.asset`) and loaded with it. The bake also fills the voxels that lie inside colliders from their neighbors. After changing the panels, the volume or the tile counts, the inspector shows a warning with the button that bakes again.
 
+### 8. Bake the shadows of static objects (optional)
+
+With baked weights, the shadows of everything that never moves (the walls, the floor, pillars) can be baked too:
+
+**Setup > Panels Follow Renderers** may be on or off here.
+
+1. Mark those objects **Static** (**Contribute GI** is the flag that counts). They need no colliders.
+2. Turn on **Panels > Bake Static** for the panels that should get them.
+3. Press **Re-bake Weights**.
+
+| Panel | Static objects | Moving objects |
+|---|---|---|
+| Shadows on, Bake Static off | Shadow map | Shadow map |
+| Shadows on, Bake Static on | Baked | Shadow map |
+| Shadows off or Curved, Bake Static on | Baked | No shadow |
+
+- Baked shadows cost nothing per frame, and they are the only shadows a curved panel can have. A shadow map leaves out the objects that were baked, so no shadow is counted twice.
+- Baked shadows are as fine as the voxels. They are soft, and they come from the whole area of the panel instead of its center. For a sharp shadow of a thin object leave it non-static, or leave Bake Static off.
+- A wall keeps the light out of the next room to within about one voxel. Walls at least one voxel thick do this best.
+- An object whose **Cast Shadows** is Off is not baked. Only the first level of detail of a LOD Group blocks light. Objects of other scenes are not baked.
+- The inspector says when a static object was moved, added or removed since the bake. Switching a baked object off while the scene runs does not remove its shadow.
+- With **Panels Follow Renderers** on, a panel with Bake Static stays where it was baked and keeps its baked light, while the other panels follow. If the baked weights no longer fit the area (a panel added, other tile counts), its light goes on without the baked shadows and the inspector asks for a re-bake.
+
 ### Inspector
 
-<img src="Docs/images/inspector.png" width="320" alt="Inspector of LedGiStage">
+<img src="Docs/images/inspector.png" width="320" alt="Inspector of LedGiArea">
 
 The header shows what the current settings cost: tile count, voxel count, size of the weights and the number of weight reads per update. Warnings appear below it, each with the button that fixes it. Every field has a tooltip.
 
-- **Panels**: one box per panel: its renderer, the shape read from its mesh, whether it casts shadows, the size of its shadow map, whether its light is worked out without weights (**Moving**), its brightness and its image. An empty **Image** uses the material texture, then the test pattern. The label beside the field shows the image size and says **Mat** when it comes from the material (the tooltip says **Material image**). Panels are added and removed here.
-- **Pattern**: the test image of the panels with no stage image and no material image.
+- **Panels**: one box per panel: its renderer, the shape read from its mesh, whether it casts shadows, the size of its shadow map, whether its light is worked out without weights (**Moving**), whether the shadows of static objects are baked (**Bake Static**), its brightness and its image. An empty **Image** uses the material texture, then the test pattern. The label beside the field shows the image size and says **Mat** when it comes from the material (the tooltip says **Material image**). Panels are added and removed here.
+- **Pattern**: the test image of the panels with no image of their own and no material image.
 - **Lighting > Receiver Mode**: how surfaces read the LED light and its shadows: per-panel volumes with the shadow mask, or the merged volume with the shadow ratio (step 6 of [How it works](#how-it-works)). The fog is not affected by this setting.
 - **Shadows**: the shadow maps and the screen-space pass.
 - **Fog**: turn on **Enabled** and it is added to every camera. The fog exists inside the irradiance volume only. The grid size, the regular lights and the spot beams are set here.
+- **Several Areas**: which area is the main one, and where the light of each ends (see [Several areas](#several-areas-one-per-room)).
 - **Setup**: volume bounds and resolution, voxel layout, tile counts, and whether the panels follow their renderers.
 - **Gizmos**: volume bounds, voxels, tiles and shadow frustums in the Scene view.
 
 ### Panel shapes
 
-Assign the renderer that shows the image; the stage reads the shape from its mesh. The **Shape** column shows what it found:
+Assign the renderer that shows the image; the area reads the shape from its mesh. The **Shape** column shows what it found:
 
 | Shape | Mesh | Notes |
 |---|---|---|
 | Rectangle | A quad | |
 | Flat Mesh | Any flat mesh, such as a hexagon or a cut-out | Only the part the mesh covers gives light |
-| Curved | Any mesh that is not flat: a bent wall, a ring, a dome, a twisted ribbon | Lights from its surface. Casts no shadows, and shares its volumes with the other panels without shadows |
+| Curved | Any mesh that is not flat: a bent wall, a ring, a dome, a twisted ribbon | Lights from its surface. Has no shadow map (only [baked shadows](#8-bake-the-shadows-of-static-objects-optional)), and shares its volumes with the other panels without shadows |
 
 The image is where the UVs run from 0 to 1, and the light leaves the front faces of the mesh. The panel shader draws the back faces in a plain dark colour (**Back Color** on the material).
 
-The mesh is read in the editor and the result is stored with the stage, so a build needs no readable mesh. Call `LedGiStage.FitPanelsToMeshes()` after changing a panel's mesh from a script.
+The mesh is read in the editor and the result is stored with the area, so a build needs no readable mesh. Call `LedGiArea.FitPanelsToMeshes()` after changing a panel's mesh from a script.
 
 ### Moving panels
 
-With **Setup > Panels Follow Renderers** (on for a new stage) each panel is wherever its renderer is: move, rotate or scale the renderer, in the editor or from a script or an animation, and the light, the shadows and the fog follow. The weights are worked out on the GPU for the panels that moved in that frame; a panel that stands still costs nothing extra. The baked weights are not used in this mode, so panels can be added without baking. The panels move rigidly: a mesh that changes its shape (a skinned mesh) is not followed.
+With **Setup > Panels Follow Renderers** (on for a new area) each panel is wherever its renderer is: move, rotate or scale the renderer, in the editor or from a script or an animation, and the light, the shadows and the fog follow. The weights are worked out on the GPU for the panels that moved in that frame; a panel that stands still costs nothing extra. The baked weights are not used in this mode, so panels can be added without baking. The panels move rigidly: a mesh that changes its shape (a skinned mesh) is not followed.
 
 With the setting off, the weights are baked for a fixed panel layout. After moving, rotating or scaling a panel renderer, the inspector shows a warning with a **Sync Panels And Re-bake** button. **Re-bake Weights** bakes again for the stored layout (needed after changing the volume or the tile counts).
 
@@ -223,14 +247,52 @@ Working out the weights of a panel again touches every voxel and every tile, in 
 
 Measured in the editor on an RTX 5070 Ti in the show scene with four moving rectangles (whole frame, in the Game view; compare the three with each other, the figures per scene are in [Performance](#performance)): 250 fps with the panels standing still, 200 fps moving them with weights, 240 fps moving them marked Moving. A curved panel marked Moving costs slightly more than its weights while it stands still (about 0.02 ms each), so leave the setting off for panels that do not move.
 
-The bake of a stage holds no occlusion; shadows come from the shadow maps at runtime, so the set can move freely.
+Unless **Bake Static** is on, the bake of an area holds no occlusion; shadows come from the shadow maps at runtime, so the set can move freely.
+
+### Panel groups (many LEDs)
+
+An area holds 16 panels. For more LEDs than that (a wall of separate modules, a gallery of screens, signs of any shape) add a **Led Gi Panel Group**: all its LEDs together are one panel of the area, and it adds no volume and no shadow map. Every LED keeps its own renderer and its own material.
+
+1. Put the LEDs below one GameObject and add **Led Gi Panel Group** to it. It finds the area and the LEDs (renderers with the **LedGi/Led** shader, an unlit shader, or a material with emission); others are added by hand.
+2. Choose **Moves**:
+   - **Off**: the group stays where it is, and its light holds the [baked shadows](#8-bake-the-shadows-of-static-objects-optional) of the static objects. Press **Re-bake Weights** when the inspector asks for it.
+   - **On**: the group moves as one rigid object and its light follows, without shadows. The LEDs must be children of the group, and the area needs **Panels Follow Renderers**.
+
+Each group decides for itself, so one area can hold both kinds.
+
+- **Images** are read from the materials every frame: the emission of a material that glows, otherwise its main texture times its main color (a plain color without a texture). Values set with a `MaterialPropertyBlock` count too. An LED can also have an **Image** and a **Brightness** of its own.
+- **A shader that makes its image itself** (an animated pattern) needs a pass named `LedGiImage` that draws the same image for the light. `Shaders/LedGiImagePass.hlsl` shows how, and `Assets/_LedGi/Demo/Shaders/LedGiGroupPattern.shader` is an example.
+- **Tiles** are shared out by size: the LEDs of a group divide the tiles of one panel (**Setup > Tiles Per Panel** of the area), at least one for each. The inspector shows how many each LED has; **Tiles** on an LED sets them by hand. More tiles per panel show finer detail and cost memory for every panel of the area.
+- **Two-Sided** makes an LED light both ways, for twice the tiles.
+- UVs may repeat or cover only a part of the image. Where parts of one mesh overlap in UV space only the first gives light; the inspector warns about it.
+- The LEDs of a group block the light of other panels only if they are marked Static (baked) or through the shadow maps of other panels.
+- A large flat LED that needs sharp or moving shadows is better off as a panel of its own.
+
+From a script: fill `leds`, set `area` and `moves`, then call `LedGiPanelGroup.Apply()`.
+
+The demo scene `LedGiGroup` has 40 LEDs on the walls and a ring of 20 that turns. One update of its area takes about 1.2 ms in the editor on an RTX 5070 Ti, CPU and GPU together.
+
+### Several areas (one per room)
+
+Up to 8 areas can light a scene at once, for example one per room of an exhibition, each with its own panels, tiles and volume. Nothing has to be switched on: as soon as a second area is active the surfaces add up the light of all of them. With one active area everything works as before.
+
+- **Each area lights what lies inside its volume.** Make the volume reach the walls, the floor and the ceiling of its room (surfaces up to 5 cm outside are still lit). A wall on the border of two volumes belongs to the side it faces, so light does not pass through it.
+- **Passages**: let the volumes of two rooms overlap where they join, and set **Several Areas > Fade** of both to the length of the overlap, on the faces that cut through the passage. The light then goes over from one room to the other. Leave the fade at 0 where the volume ends at a wall.
+- **Shadows** work in every area, baked ones and shadow maps alike. The shadow maps of an area other than the main one are drawn only while a camera sees its volume, and only with the objects that reach into it.
+- **The main area** is the one with the highest **Several Areas > Priority** (with equal priorities the first one in the Hierarchy). The priority can be changed from a script. `LedGiArea.MainArea` and `LedGiArea.LitAreas` tell which areas are lit.
+- **Fog** is set per area, with its own density. Where two volumes overlap, the fog goes over from one to the other with the same **Fade** as the light. All areas share one fog grid per camera: its **Grid Size** and **Max Distance** are those of the main area (or of the next one by Priority, if the main one has no fog). Areas outside the view cost nothing here.
+- **Receiver Mode** and **Shadows > Screen-Space Mask** are taken from the main area. The light of the others is always read as one merged volume each, times one shadow ratio that all of them share.
+- **Switching areas off** (the rooms that are far away): turn on **Several Areas > Always End At Volume** for every area. Without it, the last one left lights the other rooms again, because the light of a single area does not end at its volume.
+- **LED bars** belong to the area they are a child of, or else to the one with the same volume. The bars of an area that is not the main one need that area's Min, Size and Resolution.
+
+The inspector of each area says which role it has. Measured in the editor on an RTX 5070 Ti with rooms of one panel and 3,600 voxels: updating 1, 2, 4 and 8 areas takes 0.15, 0.28, 0.67 and 1.2 ms (CPU and GPU together). Drawing a view of one room at 1920 x 1080 takes 1.0 ms with one area and 1.5 ms with 8. With a shadow map of 1024 x 1024 per room and 400 small objects in the scene, updating all areas and drawing one view takes 3.4 ms with one area, 4.9 ms with 8 of which one is in view, and 6.7 ms with all 8 in view.
 
 ### LED bars
 
 `LedGiBars` lights the scene from rows of small light segments. It is experimental.
 
 1. Add the **Led Gi Bars** component and list the bars under **Setup > Bars** (start and end point of each, world space).
-2. Set the volume in **Setup > Volume**. With **Add To Stage** the bars are added to the light of a stage; give them the stage's volume (same Min, Size and Resolution) so that the two can be merged.
+2. Set the volume in **Setup > Volume**. With **Add To Area** the bars are added to the light of an area; give them the area's volume (same Min, Size and Resolution) so that the two can be merged.
 3. Press **Re-bake Weights**. The weights of the bars are always baked.
 
 The tubes you see are a mesh. `LedGiBaker.FillBarsMesh(bars, mesh)` fills one for the bars of a component, to be drawn with a material that uses the **LedGi/Bar** shader. Put it on a child of the component and give it a name that ends with `BarsMesh`, and **Re-bake Weights** keeps it up to date. `LedGiBuilder.BuildBars` in the demo project builds a complete scene this way.
@@ -248,11 +310,11 @@ The light of the LED panels is still not bounced. In older Unity versions the sh
 
 ### Builds
 
-The stage finds two of its shaders by name, `Hidden/LedGi/Depth` and `Hidden/LedGi/Fog`, and no scene refers to them, so a player build leaves them out. Add both to **Project Settings > Graphics > Always Included Shaders** before building.
+The area finds two of its shaders by name, `Hidden/LedGi/Depth` and `Hidden/LedGi/Fog`, and no scene refers to them, so a player build leaves them out. Add both to **Project Settings > Graphics > Always Included Shaders** before building.
 
 ## Your own shaders
 
-Any URP shader can receive the LED light: include one file and add the result of one function to the color of the forward pass. The stage sets everything these functions read as global shader properties, so the material needs no extra properties, keywords or passes.
+Any URP shader can receive the LED light: include one file and add the result of one function to the color of the forward pass. The area sets everything these functions read as global shader properties, so the material needs no extra properties, keywords or passes.
 
 ### 1. Add the light to a lit shader
 
@@ -276,7 +338,7 @@ color.rgb += LedGiShade(input.positionWS, N, V, baseColor, metallic, smoothness,
 | `N` | World normal, after normal mapping |
 | `V` | Direction from the pixel to the camera |
 | `baseColor`, `metallic`, `smoothness` | The surface, as in URP Lit |
-| `(int)_LedGiParams.z` | The **Receiver Mode** chosen on the stage |
+| `(int)_LedGiParams.z` | The **Receiver Mode** chosen on the area |
 
 ### 2. Or use a BRDF of your own
 
@@ -312,14 +374,14 @@ For a Custom Function node of your own, the functions are in `Shaders/LedGiShade
 
 ### 4. What the shader does not need
 
-- **A pass for the LED shadows.** The stage draws the depth of every enabled `MeshRenderer` itself (and of every `SkinnedMeshRenderer` with **Shadows > Skinned Mesh Casters**), with a shader of its own, for the shadow maps and for the screen-space shadows. Whatever shader an object uses, it casts the LED shadows, and it receives them through the two functions above. The other side of this: alpha clipping and vertex animation of your shader are not seen by the LED shadows, and a transparent mesh casts a full shadow.
+- **A pass for the LED shadows.** The area draws the depth of every enabled `MeshRenderer` itself (and of every `SkinnedMeshRenderer` with **Shadows > Skinned Mesh Casters**), with a shader of its own, for the shadow maps and for the screen-space shadows. Whatever shader an object uses, it casts the LED shadows, and it receives them through the two functions above. The other side of this: alpha clipping and vertex animation of your shader are not seen by the LED shadows, and a transparent mesh casts a full shadow.
 - **Anything for the fog.** It is added to the camera after the scene is drawn.
 
 ### 5. Checklist
 
 - `#pragma target 4.5` in the pass, and URP's `Core.hlsl` included before `LedGiLighting.hlsl`.
 - The call is in the forward pass. Tag the pass `UniversalForwardOnly` rather than `UniversalForward` if the shader has no G-buffer pass: the deferred renderers draw only such passes after their lighting, and skip the object otherwise. The shaders of the package are tagged this way. A Lit Shader Graph has a G-buffer pass, and its emission carries the LED light there.
-- The object is inside the volume of the stage (step 3 of [How to use](#how-to-use)).
+- The object is inside the volume of the area (step 3 of [How to use](#how-to-use)).
 
 `LedGiSurface.shader` in the package is a complete example, with the regular URP lights added on top.
 
@@ -329,7 +391,7 @@ For a Custom Function node of your own, the functions are in `Shaders/LedGiShade
 
 <img src="Docs/images/sample_basic.jpg" width="640" alt="The Basic Stage sample: an LED wall showing a texture, a side panel and a few objects">
 
-In the Package Manager, select **LED Panel GI**, open the **Samples** tab and import **Basic Stage**. It is a small scene that needs no bake: an LED wall with a stage image, a side panel with the test pattern, a small panel with a material image tiled 2 x 1, fog, and objects with `LedGi/Surface` and with a Shader Graph material.
+In the Package Manager, select **LED Panel GI**, open the **Samples** tab and import **Basic Stage**. It is a small scene that needs no bake: an LED wall with an image set on the area, a side panel with the test pattern, a small panel with a material image tiled 2 x 1, fog, and objects with `LedGi/Surface` and with a Shader Graph material.
 
 ### The demo project
 
@@ -342,6 +404,7 @@ The larger demo scenes are in the Unity project of this repository, not in the p
 | `Assets/_LedGi/Demo/Scenes/LedGiSet.unity` | Three panels and a stage set, with shadows and fog. Enter play mode to move the set and some props |
 | `Assets/_LedGi/Demo/Scenes/LedGiArena.unity` | Arena-sized box (70 x 22 x 100 m) with a stage, stands, an audience of about 5,000 and LED bars on the ceiling and along the stands. In play mode some objects and a point light fly around |
 | `Assets/_LedGi/Demo/Scenes/LedGiBars.unity` | A corridor lit by LED bars only |
+| `Assets/_LedGi/Demo/Scenes/LedGiGroup.unity` | 60 LEDs in two [panel groups](#panel-groups-many-leds): on the walls of two rooms with baked shadows, and in a ring that turns in play mode |
 | `Assets/_LedGi/Demo/Scenes/LedGiShow.unity` | The arena as a show, with LED bars, spot beams and fog: 13 panels that follow their renderers, among them a ring, a hexagon, a bent wall, a twisted ribbon and four rectangles marked **Moving**. To move those four, enable the `LedGiKineticPanels` component on the `KineticPanels` object and enter play mode |
 
 The scenes run in the editor as they are; play mode is only needed for the motion.
@@ -365,7 +428,7 @@ The sample of the package is kept in `Assets/_LedGi/Demo/Sample/BasicStage`, bec
 
 ## Performance
 
-Time of a whole frame in the editor, with the stage (and the LED bars) disabled and enabled. The difference is what the package adds: the update of the volume, the shadow maps, the screen-space pass, the fog and the reads in the surface shader.
+Time of a whole frame in the editor, with the area (and the LED bars) disabled and enabled. The difference is what the package adds: the update of the volume, the shadow maps, the screen-space pass, the fog and the reads in the surface shader.
 
 | Scene | Panels | Fog | Without | With | Added |
 |---|---|---|---|---|---|
@@ -411,7 +474,7 @@ Each panel image is reduced to a coarse grid of tiles by area averages (three 2 
 <summary><b>2. Weights are baked once</b></summary>
 <br>
 
-For every voxel of a volume around the stage and every tile, the bake stores the vector form factor **F** from that tile to that voxel: `xyz` is the direction-weighted amount of light and `w` is its length `|F|`. This never depends on the image, so it is done once in the editor.
+For every voxel of the volume and every tile, the bake stores the vector form factor **F** from that tile to that voxel: `xyz` is the direction-weighted amount of light and `w` is its length `|F|`. This never depends on the image, so it is done once in the editor.
 
 The weights texture is `tiles x voxels` texels of half-float RGBA (8 bytes per texel). That is the main memory cost: 432 tiles x 14,400 voxels is about 47 MB of texture data in the set scene.
 
@@ -455,11 +518,11 @@ One volume costs three texture reads whatever the image resolution or the number
 <summary><b>5. Shadows come from one shadow map per panel</b></summary>
 <br>
 
-Baked occlusion would freeze the set, so the stage scenes bake no occlusion at all. Instead, each panel keeps its own volume and its own shadow map, rendered from the center of the panel with a wide field of view (150 degrees by default). Each panel's light is multiplied by that panel's visibility.
+Baked occlusion would freeze the set, so the demo scenes bake no occlusion at all (an area can bake the shadows of its static objects: see [Bake Static](#8-bake-the-shadows-of-static-objects-optional)). Instead, each panel keeps its own volume and its own shadow map, rendered from the center of the panel with a wide field of view (150 degrees by default). Each panel's light is multiplied by that panel's visibility.
 
-Shadows are a per-panel choice (**Panels > Shadows**), and so is the resolution of each shadow map (**Panels > Map Size**): drawing the maps is the main cost of a panel that casts shadows, so a small panel can use a smaller one. A panel that casts shadows costs one volume and one shadow map. Every panel that does not needs no shadow map and shares its volumes with all the other such panels, so it adds nothing per frame beyond its tiles. There are two shared volumes, so that the light is still cut off behind each of those panels: one holds every panel on both sides and is read in front of all of them; the other leaves each panel out of the voxels behind it and is read behind any of them, at a position moved up to one cell away from the panel's plane so that the read never mixes voxels from both sides. The cut is exactly at the panel, and the light of the other panels is kept behind it. A stage holds up to 16 panels.
+Shadows are a per-panel choice (**Panels > Shadows**), and so is the resolution of each shadow map (**Panels > Map Size**): drawing the maps is the main cost of a panel that casts shadows, so a small panel can use a smaller one. A panel that casts shadows costs one volume and one shadow map. Every panel that does not needs no shadow map and shares its volumes with all the other such panels, so it adds nothing per frame beyond its tiles. There are two shared volumes, so that the light is still cut off behind each of those panels: one holds every panel on both sides and is read in front of all of them; the other leaves each panel out of the voxels behind it and is read behind any of them, at a position moved up to one cell away from the panel's plane so that the read never mixes voxels from both sides. The cut is exactly at the panel, and the light of the other panels is kept behind it. An area holds up to 16 panels.
 
-The voxels can be spread in two ways (**Setup > Volume > Voxel Layout**; re-bake after switching). **Uniform** gives every voxel the same size. **Denser Near Panels** treats *Resolution* as the base grid: far from the panels the voxels keep that size, and near the panels (along the direction each panel faces) they get smaller by *Density Near Panels*, which adds voxels (the status box shows the actual count). The light next to the panels gets more exact for the memory spent, and next to a panel without shadows the read position is moved by one of these small voxels instead of a large one. *Density Near Panels*, *Range* and a *Detail* value per panel set where the voxels go. LED bars that are added to the stage and cover the same box with the same resolution are baked for the same voxel positions (re-bake the bars too after switching), so their volume still merges with the stage's.
+The voxels can be spread in two ways (**Setup > Volume > Voxel Layout**; re-bake after switching). **Uniform** gives every voxel the same size. **Denser Near Panels** treats *Resolution* as the base grid: far from the panels the voxels keep that size, and near the panels (along the direction each panel faces) they get smaller by *Density Near Panels*, which adds voxels (the status box shows the actual count). The light next to the panels gets more exact for the memory spent, and next to a panel without shadows the read position is moved by one of these small voxels instead of a large one. *Density Near Panels*, *Range* and a *Detail* value per panel set where the voxels go. LED bars that are added to the area and cover the same box with the same resolution are baked for the same voxel positions (re-bake the bars too after switching), so their volume still merges with the area's.
 
 A panel is a large area light, but the shadow map only sees the scene from one point. The soft shadow is therefore an approximation: the shadow is filtered with a blocker search followed by a variable-width filter (PCSS style), which makes it sharp where the occluder touches the receiver and wider with distance. **Light Size** sets how wide the penumbra gets.
 
@@ -529,7 +592,7 @@ The point and spot lights of the scene light the same fog (**Fog > Point And Spo
 
 An LED bar is a row of segments, and every segment is treated like one tile: a color, and baked weights from that segment to every voxel. `LedGiBars` updates a volume from the segment colors in the same way as the panels. The bars have no shadows.
 
-With **Add To Stage** on, the bars write to their own volume, which receivers and the fog add to the light of the panels. When that volume has the same bounds and resolution as the stage volume, the shadow ratio mode merges it into the merged volume, so the bars cost no extra reads in the materials. Without **Add To Stage** the component lights the scene by itself (the corridor scene).
+With **Add To Area** on, the bars write to their own volume, which receivers and the fog add to the light of the panels. When that volume has the same bounds and resolution as the area volume, the shadow ratio mode merges it into the merged volume, so the bars cost no extra reads in the materials. Without **Add To Area** the component lights the scene by itself (the corridor scene).
 
 ![Arena with LED bars](Docs/images/arena_bars.jpg)
 
@@ -549,8 +612,9 @@ In the package (`Packages/com.yothuba3.led-gi`):
 
 | File | Role |
 |---|---|
-| `Runtime/LedGiStage.cs` | Tile averages, volume update, shadow maps, screen-space shadows and fog (one or more panels) |
+| `Runtime/LedGiArea.cs` | Tile averages, volume update, shadow maps, screen-space shadows and fog (one or more panels) |
 | `Runtime/LedGiPanelSamples.cs` | The points a panel gives light from, read from its mesh |
+| `Runtime/LedGiAreas.cs` | Several areas at once: which one is the main area, and the 3D texture the others share |
 | `Runtime/LedGiVoxelGrid.cs` | Where the voxels are (uniform, or denser near the panels) |
 | `Runtime/LedGiBars.cs` | LED bars |
 | `Runtime/LedGiFogPass.cs` | The pass that adds the fog and the beams to the camera |
@@ -578,17 +642,17 @@ In the demo project (`Assets/_LedGi`):
 
 ## Notes and limits
 
-- A panel's image is a 2D texture or a render texture. The stage does not play video files. The main texture's tiling and offset on the material scale and shift the image for both display and light.
+- A panel's image is a 2D texture or a render texture. The area does not play video files. The main texture's tiling and offset on the material scale and shift the image for both display and light.
 - In the deferred rendering paths the surface shader of the package is drawn after the deferred lighting, as a forward-only object.
 - Only the light that arrives straight from the panels is computed. Light bounced off the set or the floor is not. From Unity 6.7, Surface Cache GI can add the bounced light of the other lights, not of the panels.
 - The weights are large. The texture data is voxels x tiles x 8 bytes (about 47 MB for the set scene, 37 MB for the arena); the asset files are about twice that on disk.
-- Up to 16 panels. The shadow mask mode shadows the first 3 that cast shadows; the shadow ratio mode shadows all of them.
+- Up to 16 panels per area, and up to 8 areas at once (see [Several areas](#several-areas-one-per-room)). The shadow mask mode shadows the first 3 that cast shadows; the shadow ratio mode shadows all of them.
 - A panel blocks the light of the other panels only where both are flat; a curved panel neither blocks nor is blocked this way.
 - LED bars have no shadows, and their weights grow quickly with the number of segments (over 400 MB on disk for the arena).
 - The regular lights cast no shadows in the fog grid. The beams of the spot lights do, from the shadow maps URP draws for them, so the light needs shadows enabled and must lie within the shadow distance of the URP asset.
 - The shadow mask and the fog draw their own depth from the `MeshRenderer`s in the scene (and `SkinnedMeshRenderer`s when enabled). Anything rendered another way is not included, and objects flagged `HideFlags.DontSave` are skipped.
 - The arena scene uses 2 m voxels, so the light varies smoothly; fine detail comes from the shadows.
-- A curved panel casts no shadows, and there is no plane to cut its light at: about one voxel of light leaks behind its surface.
+- A curved panel has no shadow map (only baked shadows of static objects), and there is no plane to cut its light at: about one voxel of light leaks behind its surface.
 - The outline and the bend of a panel are only as fine as its tiles. Where triangles overlap in UV space only the first one counts, and every triangle of the mesh with UVs between 0 and 1 is taken as part of the panel.
 - With Panels Follow Renderers the weights texture must fit the largest texture size: lower **Setup > Weight Columns** when the inspector says it does not. The baked weights of the show scene are for its first five panels only (all 13 would be about 245 MB on disk), so that scene needs the mode to stay on.
 

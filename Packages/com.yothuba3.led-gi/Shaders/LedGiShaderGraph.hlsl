@@ -14,7 +14,7 @@
 //               Out: Diffuse (Vector3), Specular (Vector3)   the light alone, for a lighting model of your own:
 //                    color = albedo * Diffuse + specular color * Specular.
 //
-// The graph's previews show no LED light: there is no stage in them.
+// The graph's previews show no LED light: there is no area in them.
 
 #if !defined(SHADERGRAPH_PREVIEW)
 #include "Packages/com.yothuba3.led-gi/Shaders/LedGiLighting.hlsl"

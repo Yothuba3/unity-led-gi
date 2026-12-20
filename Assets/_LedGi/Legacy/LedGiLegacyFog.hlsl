@@ -114,7 +114,7 @@ float4 FragComposite(FogVaryings i) : SV_Target
 
 #endif // LEDGI_SAMPLE_LEGACY_FOG_INCLUDED
 
-/* C# driver (was LedGiStage.AppendFogMarch; fields: public int fogDownscale = 2, public int fogSteps = 32,
+/* C# driver (was LedGiArea.AppendFogMarch; fields: public int fogDownscale = 2, public int fogSteps = 32,
    private RenderTexture fogA, fogB). The composite pass then added fogA to the camera color.
 
 /// <summary>Marches and blurs the fog into fogA. The result is added to the camera color separately.</summary>

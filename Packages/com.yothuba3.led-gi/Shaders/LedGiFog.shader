@@ -2,8 +2,8 @@ Shader "Hidden/LedGi/Fog"
 {
     // Screen-space passes of the LED panel GI sample: the shadow mask / shadow ratio and their blur, and the pass that adds
     // the fog. The fog itself is computed on a froxel grid by LedGi.compute; here it is only read once per pixel.
-    // Pass order (LedGiStage and LedGiFogPass use these indices): 0 Blur, 1 Mask, 2 Ratio, 3 FroxelComposite,
-    // 4 SpotBeam, 5 BeamRatio, 6 BeamRatioResolve.
+    // Pass order (LedGiArea and LedGiFogPass use these indices): 0 Blur, 1 Mask, 2 Ratio, 3 FroxelComposite,
+    // 4 SpotBeam, 5 BeamRatio, 6 BeamRatioResolve, 7 OthersLight, 8 OthersRatio.
     SubShader
     {
         Cull Off ZWrite Off ZTest Always
@@ -80,18 +80,14 @@ Shader "Hidden/LedGi/Fog"
             return float3(LedGiEvalL1(shR, n, 1.0), LedGiEvalL1(shG, n, 1.0), LedGiEvalL1(shB, n, 1.0));
         }
 
-        // Experiment (mode 8). rgb: (diffuse light with shadows) / (diffuse light without shadows), the bars counted as
-        // never shadowed. Receivers multiply the merged volume by it. The normal is rebuilt from the depth.
-        float4 FragRatio(FogVaryings i) : SV_Target
+        // The surface in the middle of a mask pixel. False: nothing there. The normal is rebuilt from the depth.
+        bool MaskSurface(float2 maskUV, out float3 p, out float3 n, out float sceneDistance)
         {
             // Snap to the center of a depth texel: the ray and the distance must belong to the same texel,
             // otherwise the rebuilt positions (and the normal) show stripes on surfaces seen at a shallow angle.
             float2 texel = _LedGiMaskDepthSize.zw;
-            float2 uv = (floor(i.uv * _LedGiMaskDepthSize.xy) + 0.5) * texel;
-            float sceneDistance;
-            float3 p = MaskPosition(uv, sceneDistance);
-            if (sceneDistance > 1e4)
-                return float4(1.0, 1.0, 1.0, LEDGI_FAR_DISTANCE);
+            float2 uv = (floor(maskUV * _LedGiMaskDepthSize.xy) + 0.5) * texel;
+            p = MaskPosition(uv, sceneDistance);
 
             // normal from the depth: on each axis use the neighbor whose distance is closer (keeps edges clean)
             float dxp, dxn, dyp, dyn;
@@ -101,9 +97,20 @@ Shader "Hidden/LedGi/Fog"
             float3 pyn = MaskPosition(uv - float2(0.0, texel.y), dyn);
             float3 ex = abs(dxp - sceneDistance) < abs(dxn - sceneDistance) ? pxp - p : p - pxn;
             float3 ey = abs(dyp - sceneDistance) < abs(dyn - sceneDistance) ? pyp - p : p - pyn;
-            float3 n = normalize(cross(ex, ey) + 1e-9);
+            n = normalize(cross(ex, ey) + 1e-9);
             if (dot(n, p - _LedGiFogCamPos.xyz) > 0.0)
                 n = -n;
+            return sceneDistance <= 1e4;
+        }
+
+        // Experiment (mode 8). rgb: (diffuse light with shadows) / (diffuse light without shadows), the bars counted as
+        // never shadowed. Receivers multiply the merged volume by it.
+        float4 FragRatio(FogVaryings i) : SV_Target
+        {
+            float sceneDistance;
+            float3 p, n;
+            if (!MaskSurface(i.uv, p, n, sceneDistance))
+                return float4(1.0, 1.0, 1.0, LEDGI_FAR_DISTANCE);
 
             float3 uvw = LedGiVolumeUVW(p, n);
             float angle = LedGiNoise(i.positionCS.xy) * 6.2831853;
@@ -151,6 +158,91 @@ Shader "Hidden/LedGi/Fog"
             }
             float3 ratio = saturate((lit + 1e-6) / (total + 1e-6));
             return float4(ratio, sceneDistance);
+        }
+
+        // Several areas: the light of one area that is not the main one, with and without its shadows. Drawn once for
+        // each such area, with that area's volumes and shadow maps in place of the main one's, and added up.
+        // Behind a panel the surfaces read light that is cut there voxel by voxel (LedGiSampleOtherAreas). Where the
+        // volume has no voxel behind the panel, some of it is left: what they read beyond the light that should arrive
+        // counts as light without shadows only, so the ratio takes it away.
+        float _LedGiAreasIndex; // which area (its place in the _LedGiAreas arrays)
+        struct OthersLight
+        {
+            float4 lit  : SV_Target0;
+            float4 full : SV_Target1;
+        };
+
+        OthersLight FragOthersLight(FogVaryings i)
+        {
+            OthersLight o;
+            o.lit = 0.0;
+            o.full = 0.0;
+            float sceneDistance;
+            float3 p, n;
+            bool hit = MaskSurface(i.uv, p, n, sceneDistance);
+            int area = (int)(_LedGiAreasIndex + 0.5);
+            float weight = LedGiAreaWeight(area, p, n);
+            [branch]
+            if (hit && weight > 0.0)
+            {
+                float3 uvw = LedGiVolumeUVW(p, n);
+                float angle = LedGiNoise(i.positionCS.xy) * 6.2831853;
+                float3 lit = 0.0;
+                float3 full = 0.0;
+                bool cut = false; // behind a panel that casts shadows
+                int panels = LedGiSlotCount();
+                for (int k = 0; k < panels; k++)
+                {
+                    float front = LedGiPanelFront(k, p);
+                    cut = cut || (front < 1.0 && k < (int)_LedGiPanelClip.y);
+                    [branch]
+                    if (front > 0.0)
+                    {
+                        float3 a = LedGiSlotUVW(p, n, uvw, k);
+                        float3 e = front * MaskLight(SAMPLE_TEXTURE3D_LOD(_LedGiShR, ledgi_linear_clamp_sampler, a, 0),
+                                                     SAMPLE_TEXTURE3D_LOD(_LedGiShG, ledgi_linear_clamp_sampler, a, 0),
+                                                     SAMPLE_TEXTURE3D_LOD(_LedGiShB, ledgi_linear_clamp_sampler, a, 0), n);
+                        full += e;
+                        lit += e * LedGiPanelShadow(k, p, float3(0.0, 0.0, 0.0), angle + k * 2.1);
+                    }
+                }
+                [branch]
+                if (_LedGiAtlasParams.w > 0.5)
+                {
+                    float3 b = (p + n * _LedGiBarParams.y - _LedGiBarVolMin.xyz) * _LedGiBarVolInvSize.xyz;
+                    if (_LedGiBarParams.z > 0.5)
+                        b = LedGiWarp(b);
+                    float3 e = MaskLight(SAMPLE_TEXTURE3D_LOD(_LedGiBarShR, ledgi_linear_clamp_sampler, b, 0),
+                                         SAMPLE_TEXTURE3D_LOD(_LedGiBarShG, ledgi_linear_clamp_sampler, b, 0),
+                                         SAMPLE_TEXTURE3D_LOD(_LedGiBarShB, ledgi_linear_clamp_sampler, b, 0), n);
+                    lit += e;
+                    full += e;
+                }
+                [branch]
+                if (cut)
+                {
+                    float4 shR, shG, shB;
+                    bool behind;
+                    float keep;
+                    LedGiReadArea(area, p, n, shR, shG, shB, behind, keep);
+                    full = max(full, MaskLight(shR, shG, shB, n));
+                }
+                o.lit = float4(lit * weight, 0.0);
+                o.full = float4(full * weight, 0.0);
+            }
+            return o;
+        }
+
+        TEXTURE2D(_LedGiAreasLit);
+        TEXTURE2D(_LedGiAreasFull);
+
+        float4 FragOthersRatio(FogVaryings i) : SV_Target
+        {
+            float2 uv = (floor(i.uv * _LedGiMaskDepthSize.xy) + 0.5) * _LedGiMaskDepthSize.zw;
+            float sceneDistance = SAMPLE_TEXTURE2D_LOD(_LedGiFogDepth, ledgi_fog_point_clamp_sampler, uv, 0).r;
+            float3 lit = SAMPLE_TEXTURE2D_LOD(_LedGiAreasLit, ledgi_fog_point_clamp_sampler, i.uv, 0).rgb;
+            float3 full = SAMPLE_TEXTURE2D_LOD(_LedGiAreasFull, ledgi_fog_point_clamp_sampler, i.uv, 0).rgb;
+            return float4(saturate((lit + 1e-6) / (full + 1e-6)), sceneDistance > 1e4 ? LEDGI_FAR_DISTANCE : sceneDistance);
         }
 
         // Blur that only mixes pixels at a similar distance. a (distance) keeps the center value.
@@ -202,7 +294,7 @@ Shader "Hidden/LedGi/Fog"
         //                and the pattern stays clean where a ray march would need many steps to resolve it.
         //   Shadows    : only the lit fraction of each ray. It is counted at reduced resolution (BeamRatio pass, from the
         //                shadow maps URP has already drawn for the lights) and multiplied in here.
-        #define LEDGI_BEAM_MAX 128        // LedGiStage.MaxFogLights
+        #define LEDGI_BEAM_MAX 128        // LedGiArea.MaxFogLights
         #define LEDGI_BEAM_SEGMENTS 24    // sides of the cone
         #define LEDGI_BEAM_PARTS 6        // parts a ray is cut into (SpotBeam pass)
         #define LEDGI_BEAM_RATIO_STEPS 8 // positions on a ray where the shadow is tested (BeamRatio pass)
@@ -212,8 +304,15 @@ Shader "Hidden/LedGi/Fog"
         float4 _LedGiBeamRights[LEDGI_BEAM_MAX];     // xyz: right vector of the light (u of the cookie), w: tangent of the half angle of the cone
         float4 _LedGiBeamShadows[LEDGI_BEAM_MAX];    // x: index of the light among URP's additional lights, -1: casts no shadow in the fog
         float4 _LedGiBeamParams;       // x: fog density (1/m), y: extinction of the light on its way from the lamp (1/m), z: brightness, w: first light of this draw
+        // Every area with fog draws the beams of the lights that reach it, cut at its volume.
+        #define LEDGI_FOG_MAX_AREAS 8 // LedGiArea.MaxAreas
+        float4 _LedGiFogAreaParams;                        // x: number of areas below
+        float4 _LedGiFogAreaMin[LEDGI_FOG_MAX_AREAS];      // xyz: lower corner of the volume, w: density of the fog in it (1/m)
+        float4 _LedGiFogAreaMax[LEDGI_FOG_MAX_AREAS];      // xyz: upper corner
+        float4 _LedGiFogAreaFadeMin[LEDGI_FOG_MAX_AREAS];  // xyz: 1 / distance over which the area fades out towards its lower faces
+        float4 _LedGiFogAreaFadeMax[LEDGI_FOG_MAX_AREAS];  // xyz: the same for the upper faces
         float4 _LedGiBeamTargetSize;   // xy: 1 / size of the target in pixels
-        float4 _LedGiBeamCookieParams; // x: 1 while the lights of this draw have a cookie, y: steps of the reference ray march (0: off)
+        float4 _LedGiBeamCookieParams; // x: 1 while the lights of this draw have a cookie, y: steps of the reference ray march (0: off), z: which area the beams are drawn for
         float4 _LedGiBeamCookieMask;   // channels of the cookie that make up its brightness
         float4 _LedGiBeamTableSize;    // x: places along a line, y: offsets of a line from the center, z: directions of a line
         float4 _LedGiBeamRatioParams;  // x: 1 while the lit fraction is available, yz: 1 / size of its textures in pixels
@@ -272,12 +371,24 @@ Shader "Hidden/LedGi/Fog"
             float3 co;      // the camera seen from the lamp
             float t0;       // the part of the ray inside the beam and in front of the scene
             float t1;
-            float enter;    // where the ray enters the fog
+            float enter;    // where the ray enters the fog of the area
+            float front;    // optical depth of the fog of the other areas before that
             float closest;  // where the ray passes the lamp
             float offset;   // how far from the lamp it passes (softened, as in the fog grid)
             float angle0;   // t0 and t1 as angles seen from the lamp
             float angle1;
         };
+
+        // Where a view ray enters and leaves the volume of an area. The volume is cut in the middle of its fades, so that the
+        // volumes of two areas which overlap in a passage meet there.
+        float2 FogAreaSpan(int area, float3 origin, float3 inv)
+        {
+            float3 ta = (_LedGiFogAreaMin[area].xyz + 0.5 / _LedGiFogAreaFadeMin[area].xyz - origin) * inv;
+            float3 tb = (_LedGiFogAreaMax[area].xyz - 0.5 / _LedGiFogAreaFadeMax[area].xyz - origin) * inv;
+            float3 tn = min(ta, tb);
+            float3 tf = max(ta, tb);
+            return float2(max(max(tn.x, max(tn.y, tn.z)), 0.0), min(tf.x, min(tf.y, tf.z)));
+        }
 
         // The part of a view ray that lies inside the beam of a light. uv: where the pixel is on the target.
         bool BeamRange(uint light, float3 positionWS, float2 uv, out BeamRay r)
@@ -295,14 +406,14 @@ Shader "Hidden/LedGi/Fog"
 
             // ... inside the volume (the fog exists there only)
             float3 inv = 1.0 / (abs(dir) > 1e-6 ? dir : 1e-6);
-            float3 boxMax = _LedGiVolMin.xyz + 1.0 / _LedGiVolInvSize.xyz;
-            float3 ta = (_LedGiVolMin.xyz - origin) * inv;
-            float3 tb = (boxMax - origin) * inv;
+            int own = (int)_LedGiBeamCookieParams.z;
+            float3 ta = (_LedGiFogAreaMin[own].xyz - origin) * inv;
+            float3 tb = (_LedGiFogAreaMax[own].xyz - origin) * inv;
             float3 tn = min(ta, tb);
             float3 tf = max(ta, tb);
             t0 = max(t0, max(tn.x, max(tn.y, tn.z)));
             t1 = min(t1, min(tf.x, min(tf.y, tf.z)));
-            float enter = t0;
+            float enter = FogAreaSpan(own, origin, inv).x;
 
             // ... inside the range of the light
             float3 apex = _LedGiBeamPositions[light].xyz;
@@ -368,6 +479,15 @@ Shader "Hidden/LedGi/Fog"
             r.t0 = t0;
             r.t1 = t1;
             r.enter = enter;
+            r.front = 0.0;
+            int areas = min((int)_LedGiFogAreaParams.x, LEDGI_FOG_MAX_AREAS);
+            [loop]
+            for (int a = 0; a < areas; a++)
+            {
+                float2 span = FogAreaSpan(a, origin, inv);
+                if (a != own)
+                    r.front += _LedGiFogAreaMin[a].w * max(min(span.y, enter) - span.x, 0.0);
+            }
             r.closest = -b;
             r.offset = sqrt(max(dot(co, co) - b * b, 0.0) + 0.25);
             r.angle0 = atan((t0 - r.closest) / r.offset);
@@ -385,7 +505,13 @@ Shader "Hidden/LedGi/Fog"
             float f = d2 * _LedGiBeamPositions[light].w;
             float window = saturate(1.0 - f * f);
             float cone = saturate(dot(d, _LedGiBeamDirections[light].xyz) * rsqrt(max(d2, 1e-6)) * _LedGiBeamDirections[light].w + _LedGiBeamColors[light].w);
-            return window * window * cone * cone * exp(-_LedGiBeamParams.y * sqrt(d2) - _LedGiBeamParams.x * (t - r.enter));
+            // the share of the area at the place: its fog fades out with its light
+            int own = (int)_LedGiBeamCookieParams.z;
+            float3 p = _LedGiBeamPositions[light].xyz + d;
+            float3 share = saturate((p - _LedGiFogAreaMin[own].xyz) * _LedGiFogAreaFadeMin[own].xyz)
+                         * saturate((_LedGiFogAreaMax[own].xyz - p) * _LedGiFogAreaFadeMax[own].xyz);
+            return window * window * cone * cone * share.x * share.y * share.z
+                * exp(-_LedGiBeamParams.y * sqrt(d2) - _LedGiBeamParams.x * max(t - r.enter, 0.0) - r.front);
         }
 
         // Where a place (seen from the lamp) falls on the cookie image; the cone is the unit disc.
@@ -692,6 +818,16 @@ Shader "Hidden/LedGi/Fog"
             #pragma target 4.5
             #pragma vertex FogVert
             #pragma fragment FragBeamRatioResolve
+            ENDHLSL }
+        Pass { Name "OthersLight" Blend One One HLSLPROGRAM
+            #pragma target 4.5
+            #pragma vertex FogVert
+            #pragma fragment FragOthersLight
+            ENDHLSL }
+        Pass { Name "OthersRatio" HLSLPROGRAM
+            #pragma target 4.5
+            #pragma vertex FogVert
+            #pragma fragment FragOthersRatio
             ENDHLSL }
     }
 }

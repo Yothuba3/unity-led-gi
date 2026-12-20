@@ -1030,7 +1030,7 @@ GameObject:
   - component: {fileID: 1890125659}
   - component: {fileID: 1890125658}
   m_Layer: 0
-  m_Name: LED Stage
+  m_Name: LED Area
   m_TagString: Untagged
   m_Icon: {fileID: 0}
   m_NavMeshLayer: 0
@@ -1047,7 +1047,7 @@ MonoBehaviour:
   m_EditorHideFlags: 0
   m_Script: {fileID: 11500000, guid: 9a14a2aa2e33f664bbe5e59d8a4bf03b, type: 3}
   m_Name: 
-  m_EditorClassIdentifier: LedGi.Runtime::LedGiStage
+  m_EditorClassIdentifier: LedGi.Runtime::LedGiArea
   compute: {fileID: 7200000, guid: 4a0c1841d5367254db2eacdba076fb5d, type: 3}
   weights: {fileID: 0}
   weightColumns: 16
