@@ -2,6 +2,10 @@
 
 
 
+<p align="center">
+  <b>English</b> &nbsp;|&nbsp; <a href="README.ja.md">日本語</a>
+</p>
+
 <h1 align="center">
   <img src="Docs/images/header.jpg" alt="LED Panel GI" width="100%">
 </h1>
@@ -21,6 +25,7 @@
   <a href="#features">Features</a> &nbsp;·&nbsp;
   <a href="#install">Install</a> &nbsp;·&nbsp;
   <a href="#how-to-use">How to use</a> &nbsp;·&nbsp;
+  <a href="#traced-shadows-leds-of-any-shape">Traced shadows</a> &nbsp;·&nbsp;
   <a href="#your-own-shaders">Your shaders</a> &nbsp;·&nbsp;
   <a href="#demo-scenes">Demo scenes</a> &nbsp;·&nbsp;
   <a href="#performance">Performance</a> &nbsp;·&nbsp;
@@ -84,7 +89,9 @@ Receivers read the volume instead of the image, so the cost on the receiving sid
 
 - Each panel shows a texture or a render texture of its own, so whatever draws into a render texture (a Video Player, a camera) can drive the light. The image can come from the area or the panel material; without either, the panel shows a built-in test pattern.
 - The point and spot lights of the scene light the fog too, and spot lights draw sharp beams with shadows and gobos.
-- The sample surface shader also receives the regular URP lights, so the LED light can be mixed with point and spot lights.
+- The surface shaders of the package also receive the regular URP lights, so the LED light can be mixed with point and spot lights. **LedGi/LEDLit** has the texture maps of URP Lit and, from Unity 6.7, the screen space reflections of URP.
+- Up to 16 panels per area, more with [panel groups](#panel-groups-many-leds) (many LEDs as one panel), and up to 8 [areas](#several-areas-one-per-room) at once, for example one per room.
+- Shadows come from a shadow map per flat panel, from a bake for what never moves, and from [traced shadows](#traced-shadows-leds-of-any-shape) for moving objects in the light of LEDs of any shape: curved panels, panel groups and panels that move.
 
 https://github.com/user-attachments/assets/cb2c8290-630c-4aaf-9001-383b3bb56b7e
 
@@ -94,7 +101,8 @@ https://github.com/user-attachments/assets/8f3e53f4-d8b6-4dc5-a49c-b5209fcb17f6
 
 - Unity 6000.3.27f2
 - Universal Render Pipeline 17.3.0, linear color space. Developed with Forward+; Forward, Deferred and Deferred+ were checked against it and give the same picture.
-- Optional: Unity 6000.7 with URP 17.7 to use it together with [Surface Cache GI](#surface-cache-gi-unity-67).
+- Optional: Unity 6000.7 with URP 17.7 to use it together with [Surface Cache GI and the screen space reflections of URP](#unity-67-surface-cache-gi-and-screen-space-reflections).
+- Optional: a GPU with ray tracing hardware (inline ray tracing, Direct3D 12) for [traced shadows](#traced-shadows-leds-of-any-shape) by rays. Without it they use voxels.
 
 ## Install
 
@@ -110,7 +118,7 @@ Or add this line to the `dependencies` of `Packages/manifest.json`:
 "com.yothuba3.led-gi": "https://github.com/Yothuba3/unity-led-gi.git?path=/Packages/com.yothuba3.led-gi"
 ```
 
-To stay on one version, add its tag to the end of the URL, for example `#v0.2.0`.
+To stay on one version, add its tag to the end of the URL, for example `#v0.2.0`. What is newer than the last tag is listed under **Unreleased** in the [changelog](Packages/com.yothuba3.led-gi/CHANGELOG.md): at the moment several areas, panel groups, Bake Static, traced shadows, `LedGi/LEDLit` and the name `LedGiArea` (`LedGiStage` in 0.2.0). Use the URL without a tag for those.
 
 The package holds the components, the shaders, the inspectors and one small sample scene (**Samples** tab of the package in the Package Manager). The larger demo scenes are not part of it; see [Demo scenes](#demo-scenes).
 
@@ -143,7 +151,7 @@ The LED light exists inside the volume only. In **Setup > Volume**, set **Min** 
 
 An object receives the LED light through its shader.
 
-- Give it a material that uses **LedGi/Surface** (base color, metallic, smoothness; it also receives the regular URP lights), or
+- Give it a material that uses **LedGi/Surface** (base color, metallic, smoothness; it also receives the regular URP lights), or **LedGi/LEDLit**, which adds the texture maps of URP Lit (see [LedGi/LEDLit](#ledgiledlit)), or
 - call the lighting function from a shader of your own, or use the sub graph in a Shader Graph (see [Your own shaders](#your-own-shaders)).
 
 ### 5. Choose the image
@@ -172,6 +180,7 @@ The main texture's **Tiling** and **Offset** on the material apply to both kinds
 - **Shadows** are set per panel, in the **Panels** list. A panel that casts shadows costs one volume and one shadow map.
 - **Lighting > Receiver Mode** selects how surfaces read the light and its shadows. With more than three panels that cast shadows, use **Merged Volume + Shadow Ratio**.
 - **Fog > Enabled** adds the fog to every camera.
+- A shadow map needs a flat panel. For curved panels, panel groups and panels that move, see [Bake Static](#8-bake-the-shadows-of-static-objects-optional) (what never moves) and [Traced shadows](#traced-shadows-leds-of-any-shape) (what moves).
 
 ### 7. Bake the weights of a fixed layout (optional)
 
@@ -198,7 +207,7 @@ With baked weights, the shadows of everything that never moves (the walls, the f
 | Shadows on, Bake Static on | Baked | Shadow map |
 | Shadows off or Curved, Bake Static on | Baked | No shadow |
 
-- Baked shadows cost nothing per frame, and they are the only shadows a curved panel can have. A shadow map leaves out the objects that were baked, so no shadow is counted twice.
+- Baked shadows cost nothing per frame. A curved panel has no shadow map: its shadows are these, and [traced shadows](#traced-shadows-leds-of-any-shape) for the objects that move. A shadow map leaves out the objects that were baked, so no shadow is counted twice.
 - Baked shadows are as fine as the voxels. They are soft, and they come from the whole area of the panel instead of its center. For a sharp shadow of a thin object leave it non-static, or leave Bake Static off.
 - A wall keeps the light out of the next room to within about one voxel. Walls at least one voxel thick do this best.
 - An object whose **Cast Shadows** is Off is not baked. Only the first level of detail of a LOD Group blocks light. Objects of other scenes are not baked.
@@ -228,7 +237,7 @@ Assign the renderer that shows the image; the area reads the shape from its mesh
 |---|---|---|
 | Rectangle | A quad | |
 | Flat Mesh | Any flat mesh, such as a hexagon or a cut-out | Only the part the mesh covers gives light |
-| Curved | Any mesh that is not flat: a bent wall, a ring, a dome, a twisted ribbon | Lights from its surface. Has no shadow map (only [baked shadows](#8-bake-the-shadows-of-static-objects-optional)), and shares its volumes with the other panels without shadows |
+| Curved | Any mesh that is not flat: a bent wall, a ring, a dome, a twisted ribbon | Lights from its surface. Has no shadow map ([baked shadows](#8-bake-the-shadows-of-static-objects-optional) and [traced shadows](#traced-shadows-leds-of-any-shape) instead), and shares its volumes with the other panels without shadows |
 
 The image is where the UVs run from 0 to 1, and the light leaves the front faces of the mesh. The panel shader draws the back faces in a plain dark colour (**Back Color** on the material).
 
@@ -256,7 +265,7 @@ An area holds 16 panels. For more LEDs than that (a wall of separate modules, a 
 1. Put the LEDs below one GameObject and add **Led Gi Panel Group** to it. It finds the area and the LEDs (renderers with the **LedGi/Led** shader, an unlit shader, or a material with emission); others are added by hand.
 2. Choose **Moves**:
    - **Off**: the group stays where it is, and its light holds the [baked shadows](#8-bake-the-shadows-of-static-objects-optional) of the static objects. Press **Re-bake Weights** when the inspector asks for it.
-   - **On**: the group moves as one rigid object and its light follows, without shadows. The LEDs must be children of the group, and the area needs **Panels Follow Renderers**.
+   - **On**: the group moves as one rigid object and its light follows, without baked shadows. The LEDs must be children of the group, and the area needs **Panels Follow Renderers**.
 
 Each group decides for itself, so one area can hold both kinds.
 
@@ -266,7 +275,7 @@ Each group decides for itself, so one area can hold both kinds.
 - **Two-Sided** makes an LED light both ways, for twice the tiles.
 - UVs may repeat or cover only a part of the image. Where parts of one mesh overlap in UV space only the first gives light; the inspector warns about it.
 - The LEDs of a group block the light of other panels only if they are marked Static (baked) or through the shadow maps of other panels.
-- A large flat LED that needs sharp or moving shadows is better off as a panel of its own.
+- A group has no shadow map. The shadows of moving objects in its light come from [traced shadows](#traced-shadows-leds-of-any-shape). A large flat LED that needs sharp shadows is better off as a panel of its own.
 
 From a script: fill `leds`, set `area` and `moves`, then call `LedGiPanelGroup.Apply()`.
 
@@ -287,6 +296,30 @@ Up to 8 areas can light a scene at once, for example one per room of an exhibiti
 
 The inspector of each area says which role it has. Measured in the editor on an RTX 5070 Ti with rooms of one panel and 3,600 voxels: updating 1, 2, 4 and 8 areas takes 0.15, 0.28, 0.67 and 1.2 ms (CPU and GPU together). Drawing a view of one room at 1920 x 1080 takes 1.0 ms with one area and 1.5 ms with 8. With a shadow map of 1024 x 1024 per room and 400 small objects in the scene, updating all areas and drawing one view takes 3.4 ms with one area, 4.9 ms with 8 of which one is in view, and 6.7 ms with all 8 in view.
 
+### Traced shadows (LEDs of any shape)
+
+A shadow map needs a flat panel that stands for one point of view. **Led Gi Traced Shadows** gives the shadows of moving objects without a shadow map per LED, so they also work for curved panels, panel groups and panels that move. One component serves every active area a camera sees.
+
+1. Add **Led Gi Traced Shadows** (**Add Component > LED Panel GI**) to any GameObject, once per scene. It gets the package's shaders by itself.
+2. List the objects that cast these shadows under **Movers**: every renderer below them counts, skinned meshes too with the ray tracing hardware.
+3. What stands still is baked with [Bake Static](#8-bake-the-shadows-of-static-objects-optional). Where nothing can be baked, turn on **Building**: every `MeshRenderer` that casts shadows then blocks by rays too (ray tracing hardware only, play mode).
+
+The surfaces need nothing: `LedGiSampleLight` multiplies the result in, so the shaders of the package, the sub graphs and shaders of your own that call it receive these shadows in every receiver mode.
+
+- **Technique > Auto** uses the ray tracing hardware of the GPU if it has one (`SystemInfo.supportsInlineRayTracing`), and voxels around the camera if not. **Voxels** forces the second way. With voxels the objects are written into two boxes of 256 x 96 x 256 voxels every frame (**Voxel**: 0.05 m by default, and four times that), so thin objects and objects far from the camera lose detail.
+- **Rays** (4 by default) is the number of rays per pixel. It does not grow with the number of LEDs. The shadows are made at the screen resolution divided by **Downscale**, then cleaned with **Blurs** passes and **History** (how much of the earlier frames is kept).
+- **Direct Share** is the share of the light on a surface that comes straight from the LEDs (0.9 by default). The rest stands for the light between the walls, which the moving objects do not block.
+- An area with more than 2,048 tiles is left out.
+
+Measured in a player build of the Suiro scene (below) on an RTX 5070 Ti at 1920 x 1080, with the ray tracing hardware, 8 areas and 10 walking figures per room: a whole frame takes 2.4 to 2.7 ms without and 2.8 to 3.7 ms with traced shadows.
+
+What it does not do yet:
+
+- Without the ray tracing hardware only the objects in **Movers** cast these shadows, and **Building** has no effect. This path was not tested on such a GPU.
+- A caster blocks as a solid mesh: alpha clipping and transparency are not seen.
+- The light of [LED bars](#led-bars) is dimmed together with that of the panels.
+- The fog does not show these shadows.
+
 ### LED bars
 
 `LedGiBars` lights the scene from rows of small light segments. It is experimental.
@@ -297,16 +330,37 @@ The inspector of each area says which role it has. Measured in the editor on an 
 
 The tubes you see are a mesh. `LedGiBaker.FillBarsMesh(bars, mesh)` fills one for the bars of a component, to be drawn with a material that uses the **LedGi/Bar** shader. Put it on a child of the component and give it a name that ends with `BarsMesh`, and **Re-bake Weights** keeps it up to date. `LedGiBuilder.BuildBars` in the demo project builds a complete scene this way.
 
-### Surface Cache GI (Unity 6.7)
+### LedGi/LEDLit
+
+**LedGi/LEDLit** is a lit surface shader with the maps of URP Lit, lit by the LED light and the regular URP lights. Use it where `LedGi/Surface` is too plain.
+
+| Property | |
+|---|---|
+| **Base Map**, **Base Color** | Albedo. With **Alpha Clipping**, alpha below **Alpha Cutoff** is cut out |
+| **Metallic**, **Smoothness** and their map | The map's R is multiplied by Metallic, its A by Smoothness |
+| **Normal Map**, **Normal Scale** | |
+| **Occlusion** (G), **Occlusion Strength** | |
+| **Emission Map**, **Emission Color** | |
+| **Render Face (Cull)** | Which faces are left out: back, front or none |
+| **Screen Space Reflections** | Unity 6.7 and later, see below |
+| **Ambient** | A constant light, times the base color |
+
+The property names are those of URP Lit (metallic workflow), so a material switched over from URP Lit keeps its textures. It reads screen space ambient occlusion, the URP fog and Surface Cache GI, and supports GPU instancing. It is opaque: there is no transparent surface type. Like the other shaders of the package it is drawn as a forward-only object in the deferred paths.
+
+### Unity 6.7: Surface Cache GI and screen space reflections
 
 From Unity 6.7 (URP 17.7) the package works together with Surface Cache GI. The LED light still comes from LED Panel GI; Surface Cache GI adds the bounced light of the other lights (spot lights, the main light). The LED light is not counted twice.
 
-- **LedGi/Surface** reads the light of Surface Cache GI and has a Meta pass, so nothing has to be set up on the material. Surface Cache GI leaves materials without a Meta pass out of its ray tracing.
+- **LedGi/Surface** and **LedGi/LEDLit** read the light of Surface Cache GI and have a Meta pass, so nothing has to be set up on the material. Surface Cache GI leaves materials without a Meta pass out of its ray tracing.
 - A **Lit** graph with the LED Panel GI Lit sub graph works as it is.
 - In a shader of your own, add a Meta pass and the indirect light the way `LedGi/Surface` does (the `_SCREEN_SPACE_IRRADIANCE` keyword and `SampleScreenSpaceGI`).
 - Do not give the LED panels to Surface Cache GI as emissive surfaces as well: their light would be there twice. `LedGi/Led` has no Meta pass, so this does not happen by itself.
 
-The light of the LED panels is still not bounced. In older Unity versions the shaders compile as before and nothing changes. This was checked with Unity 6000.7.0f1, URP 17.7.0 and Forward+.
+The light of the LED panels is still not bounced.
+
+**Screen space reflections.** `LedGi/LEDLit` takes part in the screen space reflections of URP 17.7: its DepthNormals pass writes the smoothness the effect needs, and its forward pass reads the result. Where a reflection is found it stands in for the LED light's own broad reflection, so a smooth floor mirrors the LED wall and the objects in front of it; where none is found the LED light's reflection stays. **Screen Space Reflections** on the material turns it off per material. `LedGi/Surface` does not take part.
+
+In older Unity versions the shaders compile as before and nothing changes (`LedGi/LEDLit` then gives the picture of `LedGi/Surface` with maps). This was checked with Unity 6000.7.0f1, URP 17.7.0 and Forward+; the deferred paths together with screen space reflections were not checked.
 
 ### Builds
 
@@ -375,6 +429,7 @@ For a Custom Function node of your own, the functions are in `Shaders/LedGiShade
 ### 4. What the shader does not need
 
 - **A pass for the LED shadows.** The area draws the depth of every enabled `MeshRenderer` itself (and of every `SkinnedMeshRenderer` with **Shadows > Skinned Mesh Casters**), with a shader of its own, for the shadow maps and for the screen-space shadows. Whatever shader an object uses, it casts the LED shadows, and it receives them through the two functions above. The other side of this: alpha clipping and vertex animation of your shader are not seen by the LED shadows, and a transparent mesh casts a full shadow.
+- **Anything for the traced shadows.** `LedGiSampleLight` (and so `LedGiShade` and the sub graphs) multiplies them in.
 - **Anything for the fog.** It is added to the camera after the scene is drawn.
 
 ### 5. Checklist
@@ -383,7 +438,7 @@ For a Custom Function node of your own, the functions are in `Shaders/LedGiShade
 - The call is in the forward pass. Tag the pass `UniversalForwardOnly` rather than `UniversalForward` if the shader has no G-buffer pass: the deferred renderers draw only such passes after their lighting, and skip the object otherwise. The shaders of the package are tagged this way. A Lit Shader Graph has a G-buffer pass, and its emission carries the LED light there.
 - The object is inside the volume of the area (step 3 of [How to use](#how-to-use)).
 
-`LedGiSurface.shader` in the package is a complete example, with the regular URP lights added on top.
+`LedGiSurface.shader` in the package is a complete example, with the regular URP lights added on top. `LedGiLEDLit.shader` is a longer one, with texture maps, alpha clipping and the screen space reflections of Unity 6.7.
 
 ## Demo scenes
 
@@ -406,14 +461,18 @@ The larger demo scenes are in the Unity project of this repository, not in the p
 | `Assets/_LedGi/Demo/Scenes/LedGiBars.unity` | A corridor lit by LED bars only |
 | `Assets/_LedGi/Demo/Scenes/LedGiGroup.unity` | 60 LEDs in two [panel groups](#panel-groups-many-leds): on the walls of two rooms with baked shadows, and in a ring that turns in play mode |
 | `Assets/_LedGi/Demo/Scenes/LedGiShow.unity` | The arena as a show, with LED bars, spot beams and fog: 13 panels that follow their renderers, among them a ring, a hexagon, a bent wall, a twisted ribbon and four rectangles marked **Moving**. To move those four, enable the `LedGiKineticPanels` component on the `KineticPanels` object and enter play mode |
+| `Assets/_LedGi/Demo/Scenes/LedGiTracedReel.unity` | [Traced shadows](#traced-shadows-leds-of-any-shape) in five shots: an LED ring that turns, slabs and boards that tilt, balls, performers and an audience. Enter play mode. **N**: next shot, **J**: traced shadows / shadow maps / no shadows, **P**: hold the motion |
+| `Assets/_LedGi/Suiro/Generated/SuiroLedGi.unity` | Suiro, a gallery of eight rooms to walk through: one area per room, all the LEDs of a room as one panel group (64 LEDs, most of them curved), baked shadows of the building and traced shadows of walking figures. The scene is generated: see below |
 
 The scenes run in the editor as they are; play mode is only needed for the motion.
+
+The Suiro scene is about 1 GB and is not in the repository. **Tools > LedGi > Build Suiro Gallery (LED GI)** builds it in one or two minutes, and **Tools > LedGi > Build Suiro Player** makes a Windows player that shows the frame rate. The keys and the options are in [`Assets/_LedGi/Suiro/README.md`](Assets/_LedGi/Suiro/README.md) (Japanese).
 
 The weights of the LED bars in the arena and corridor scenes are larger than 100 MB and are not in the repository. In those scenes, select the `LedGiBars` object and press **Re-bake Weights** once to light the bars.
 
 ### Rebuilding the scenes
 
-The scenes are generated by editor scripts. `Tools > LedGi > Build Scene And Bake` rebuilds the minimal scene. The others are started from an editor script:
+The scenes are generated by editor scripts. In the **Tools > LedGi** menu, **Build Scene And Bake** rebuilds the minimal scene, **Build Panel Group Demo** the group scene and **Build Traced Shadow Reel** the reel. The others are started from an editor script:
 
 ```csharp
 LedGiBuilder.Schedule("build_set", outDir);    // rebuild the set scene and bake its weights
@@ -441,6 +500,14 @@ Time of a whole frame in the editor, with the area (and the LED bars) disabled a
 | Show (`LedGiShow`), 3840 x 2160 | 13 (6 with shadows, 4 marked Moving), and LED bars | on | 2.07 ms | 9.03 ms | 7.0 ms |
 
 Measured on an RTX 5070 Ti with Direct3D 12 and Forward+, at 1920 x 1080 unless noted (HDR, no anti-aliasing): the scene camera is rendered to a texture 100 times, waiting for the GPU after every frame, and the mean is taken. The times include the CPU side of the editor, and vary by a few tenths of a millisecond from run to run.
+
+The Suiro scene in a player build (the same GPU, 1920 x 1080, 8 areas with one panel group each, 10 walking figures per room; lowest and highest of the eight rooms):
+
+| Suiro | Frame |
+|---|---|
+| Baked shadows only | 2.4 to 2.7 ms |
+| With traced shadows of the figures | 2.8 to 3.7 ms |
+| With traced shadows and fog | 3.3 to 4.3 ms |
 
 ## How it works
 
@@ -587,7 +654,22 @@ The point and spot lights of the scene light the same fog (**Fog > Point And Spo
 </details>
 
 <details>
-<summary><b>8. LED bars (experimental)</b></summary>
+<summary><b>8. Traced shadows</b></summary>
+<br>
+
+A shadow map sees the scene from one point of a flat panel. A curved panel or a group of many LEDs has no such point, so `LedGiTracedShadows` asks the question the other way round: from every pixel, which of the tiles that light it are hidden?
+
+- **Choosing the tiles.** A group of 4 x 4 pixels (8 x 8 for an area with more than 256 tiles) builds a distribution over the tiles of its area: the brightness of each tile now, times its weight at the voxels of those pixels. The weights are the ones the volume uses (step 2), so the baked shadows of the building are already in them, and no ray is spent on a tile that a wall hides. A panel without weights (**Moving**) gets its form factors worked out here.
+- **Rays.** Each pixel sends a fixed number of rays (4) to tiles drawn from that distribution. With the ray tracing hardware they are `RayQuery` calls against an acceleration structure of the casters, which is rebuilt every frame and follows skinned meshes. Without it the casters are drawn into voxels around the camera (two boxes of 256 x 96 x 256, the second with voxels four times as large) and the rays march through those.
+- **Cleaning.** The share of light that got through is noisy at 4 rays. It is blurred three times with a 5 x 5 filter whose reach is limited by the distance to the blocker (a shadow stays sharp where the object touches the ground), mixed with the earlier frames, and brought up to the screen resolution.
+- **Receiving.** The result is one screen-sized texture, `_LedGiTraced`. `LedGiSampleLight` multiplies the light by it (`LedGiTracedOpen`), after everything else.
+
+The cost follows the number of pixels and rays, not the number of LEDs or their shape.
+
+</details>
+
+<details>
+<summary><b>9. LED bars (experimental)</b></summary>
 <br>
 
 An LED bar is a row of segments, and every segment is treated like one tile: a color, and baked weights from that segment to every voxel. `LedGiBars` updates a volume from the segment colors in the same way as the panels. The bars have no shadows.
@@ -599,10 +681,10 @@ With **Add To Area** on, the bars write to their own volume, which receivers and
 </details>
 
 <details>
-<summary><b>9. Regular lights</b></summary>
+<summary><b>10. Regular lights</b></summary>
 <br>
 
-The sample surface shader adds the URP main light and additional lights (point, spot, with their shadows) on top of the LED light, using the URP Lit BRDF. URP ambient light and reflection probes are not read.
+The surface shaders of the package add the URP main light and additional lights (point, spot, with their shadows) on top of the LED light, using the URP Lit BRDF. URP ambient light and reflection probes are not read.
 
 </details>
 
@@ -616,6 +698,8 @@ In the package (`Packages/com.yothuba3.led-gi`):
 | `Runtime/LedGiPanelSamples.cs` | The points a panel gives light from, read from its mesh |
 | `Runtime/LedGiAreas.cs` | Several areas at once: which one is the main area, and the 3D texture the others share |
 | `Runtime/LedGiVoxelGrid.cs` | Where the voxels are (uniform, or denser near the panels) |
+| `Runtime/LedGiPanelGroup.cs` | Many LEDs as one panel of an area |
+| `Runtime/LedGiTracedShadows.cs` | Traced shadows |
 | `Runtime/LedGiBars.cs` | LED bars |
 | `Runtime/LedGiFogPass.cs` | The pass that adds the fog and the beams to the camera |
 | `Runtime/LedGiGizmos.cs` | Gizmos in the Scene view |
@@ -623,9 +707,12 @@ In the package (`Packages/com.yothuba3.led-gi`):
 | `Shaders/LedGiLighting.hlsl` | Shader functions for receivers |
 | `Shaders/LedGiShaderGraph.hlsl`, `LED Panel GI Lit.shadersubgraph`, `LED Panel GI Light.shadersubgraph` | The same functions for Shader Graph |
 | `Shaders/LedGiSurface.shader` | Sample receiver shader |
+| `Shaders/LedGiLEDLit.shader` | Receiver shader with the maps of URP Lit and screen space reflections |
+| `Shaders/LedGiImagePass.hlsl` | The `LedGiImage` pass, for LED shaders that make their image themselves |
+| `Shaders/LedGiTracedShadows.hlsl`, `LedGiTracedShadows.compute`, `LedGiTracedShadowsHardware.compute`, `LedGiTracedVoxelize.shader` | Traced shadows: the kernels, built for voxels and for the ray tracing hardware, and the shader that writes the voxels |
 | `Shaders/LedGiLed.shader`, `LedGiBar.shader` | The panels and the bars themselves |
 | `Shaders/LedGiFog.shader` | Shadow mask, shadow ratio, fog composite and spot beams |
-| `Editor/LedGiInspectors.cs`, `LedGiBarsInspector.cs` | Inspectors |
+| `Editor/LedGiInspectors.cs`, `LedGiBarsInspector.cs`, `LedGiPanelGroupInspector.cs` | Inspectors |
 | `Editor/LedGiBaker.cs` | Weight baking |
 | `Samples~/BasicStage/` | The sample scene |
 
@@ -636,7 +723,8 @@ In the demo project (`Assets/_LedGi`):
 | `Demo/Scenes/` | The demo scenes |
 | `Demo/Sample/` | The sample of the package (copied to `Samples~` by its builder) |
 | `Demo/Editor/LedGi*Builder.cs` | Scene generation |
-| `Demo/Scripts/` | Play-mode motion for the demo scenes (`LedGiSetMotion`, `LedGiKineticPanels`, `LedGiFlyers`, `LedGiLightMover`, ...) |
+| `Demo/Scripts/` | Play-mode motion for the demo scenes (`LedGiSetMotion`, `LedGiKineticPanels`, `LedGiFlyers`, `LedGiLightMover`, `LedGiTracedReel`, ...) |
+| `Suiro/` | What lights the Suiro gallery (`Assets/Suiro`) with the package: the scene builder, the walking figures, the show and the film recorder |
 | `Demo/Baked/` | Baked weights and generated meshes |
 | `Legacy/` | The minimal single-panel volume (`LedGiVolume.cs`), and earlier receiver modes and the earlier fog kept as memos |
 
@@ -652,7 +740,9 @@ In the demo project (`Assets/_LedGi`):
 - The regular lights cast no shadows in the fog grid. The beams of the spot lights do, from the shadow maps URP draws for them, so the light needs shadows enabled and must lie within the shadow distance of the URP asset.
 - The shadow mask and the fog draw their own depth from the `MeshRenderer`s in the scene (and `SkinnedMeshRenderer`s when enabled). Anything rendered another way is not included, and objects flagged `HideFlags.DontSave` are skipped.
 - The arena scene uses 2 m voxels, so the light varies smoothly; fine detail comes from the shadows.
-- A curved panel has no shadow map (only baked shadows of static objects), and there is no plane to cut its light at: about one voxel of light leaks behind its surface.
+- Traced shadows: without the ray tracing hardware only the objects in Movers cast them (not tested on such a GPU); casters block as solid meshes; the light of LED bars is dimmed too; the fog does not show them; areas with more than 2,048 tiles are left out.
+- `LedGi/LEDLit` is opaque only, and takes part in screen space reflections from Unity 6.7.
+- A curved panel has no shadow map (baked shadows of static objects and traced shadows instead), and there is no plane to cut its light at: about one voxel of light leaks behind its surface.
 - The outline and the bend of a panel are only as fine as its tiles. Where triangles overlap in UV space only the first one counts, and every triangle of the mesh with UVs between 0 and 1 is taken as part of the panel.
 - With Panels Follow Renderers the weights texture must fit the largest texture size: lower **Setup > Weight Columns** when the inspector says it does not. The baked weights of the show scene are for its first five panels only (all 13 would be about 245 MB on disk), so that scene needs the mode to stay on.
 
