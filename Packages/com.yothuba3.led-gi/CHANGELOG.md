@@ -1,6 +1,6 @@
 # Changelog
 
-## [Unreleased]
+## [0.3.0] - 2026-12-20
 
 - **`LedGi/LEDLit`.** A lit surface shader with the maps of URP Lit (base, metallic and smoothness, normal, occlusion, emission, alpha clipping), lit by the LED light and the URP lights. From Unity 6.7 (URP 17.7) it takes part in the screen space reflections of URP: where a reflection is found it stands in for the LED light's own reflection. It also reads Surface Cache GI and screen space ambient occlusion. In older Unity versions it gives the picture of `LedGi/Surface`.
 - **Traced shadows.** **Led Gi Traced Shadows** gives the shadows of moving objects without a shadow map per LED: for curved panels, panel groups and moving panels too, in every active area a camera sees. Rays through the ray tracing hardware of the GPU, or through voxels without it; **Building** lets everything block by rays where nothing can be baked (ray tracing hardware only). `LedGiSampleLight` multiplies the result in (`LedGiTracedOpen`), so no shader has to change. From a script: `LedGiArea.CurrentWeights`, `LedGiTracedShadows.TilePoints`.

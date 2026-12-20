@@ -4,7 +4,7 @@ A lightweight approximation of the light that LED panels (surfaces that show vid
 
 - Unity 6000.3, Universal Render Pipeline 17.3 (linear color space; Forward+, Forward and the deferred paths)
 - From Unity 6000.7 (URP 17.7), `LedGi/Surface` also works together with Surface Cache GI, and `LedGi/LEDLit` with Surface Cache GI and the screen space reflections of URP
-- Documentation, demo scenes and an explanation of the method: https://github.com/Yothuba3/unity-led-gi
+- Documentation, demo scenes and an explanation of the method: https://github.com/Yothuba3/unity-led-gi ([日本語](https://github.com/Yothuba3/unity-led-gi/blob/main/README.ja.md))
 
 ## Quick start
 
