@@ -66,6 +66,7 @@ Shader "Suiro/LED GI Lit"
 
             TEXTURE2D(_BaseMap); SAMPLER(sampler_BaseMap);
             TEXTURE2D(_BumpMap); SAMPLER(sampler_BumpMap);
+            float _SuiroTracedLook; // how the shadows of the moving objects are shown (SuiroShadowControls): 0 as they are, 1 darker, 2 only the shadows
 
             float4 Frag(Varyings input) : SV_Target
             {
@@ -76,7 +77,12 @@ Shader "Suiro/LED GI Lit"
                 float3 V = normalize(GetWorldSpaceViewDir(input.positionWS));
                 float3 baseColor = SAMPLE_TEXTURE2D(_BaseMap, sampler_BaseMap, input.uv).rgb * _BaseColor.rgb;
 
-                return float4(LedGiShade(input.positionWS, N, V, baseColor, _Metallic, _Smoothness, (int)_LedGiParams.z), 1.0);
+                float3 light = LedGiShade(input.positionWS, N, V, baseColor, _Metallic, _Smoothness, (int)_LedGiParams.z);
+                // LedGiShade has the shadows of the moving objects in it already (LedGiTracedShadows)
+                float3 open = _SuiroTracedLook > 0.5 ? LedGiTracedOpen(input.positionWS) : 1.0;
+                if (_SuiroTracedLook > 1.5)
+                    return float4(pow(open, 1.5) * 0.6, 1.0);
+                return float4(light * (_SuiroTracedLook > 0.5 ? pow(open, 1.5) : 1.0), 1.0);
             }
             ENDHLSL
         }
